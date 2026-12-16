@@ -4,6 +4,15 @@ import { expect, test, type App } from "./app";
 const zoom = (app: App) => app.page.locator(".zoom-value");
 
 async function axe(page: import("@playwright/test").Page) {
+  // Contrast is measured on the final colours, not halfway through a fade.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
   const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   return r.violations.map((v) => `${v.id}: ${v.nodes.length} × ${v.nodes[0]?.target.join(" ")} (${v.help})`);
 }
@@ -82,10 +91,12 @@ test.describe("Interfaz", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
     expect(await axe(page)).toEqual([]);
     await page.keyboard.press("Escape");
+    await expect(page.locator("dialog")).toHaveCount(0);
     await page.keyboard.press("f");
     await expect(page.getByRole("dialog")).toBeVisible();
     expect(await axe(page)).toEqual([]);
     await page.keyboard.press("Escape");
+    await expect(page.locator("dialog")).toHaveCount(0);
     await page.keyboard.press("g");
     expect(await axe(page)).toEqual([]);
   });
