@@ -15,18 +15,26 @@ import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
 import type { Ann, Box, TextAnn } from "../annotations/types";
 import { eraseText } from "../textedit/pdfPage";
+import { filledSource, hasForm, rebuildForm } from "../forms/fill";
+import type { Fields } from "../store";
 import { displaySize } from "./pdf";
 import { arrowHead, coverBox, smoothPath } from "../annotations/geometry";
 import { fontBytes } from "../annotations/fonts";
 import { baselines, wrapText } from "../annotations/text";
 
-export type BuildResult = { bytes: Uint8Array; fontFallback: boolean };
+export type BuildResult = { bytes: Uint8Array; fontFallback: boolean; flattenFailed: boolean };
+
+export type FormOptions = { fields: Fields; flatten: boolean };
 
 /** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
-export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>, anns: Ann[] = []): Promise<BuildResult> {
+export async function buildPdf(
+  pages: PageRef[],
+  docs: Record<string, SourceDoc>,
+  anns: Ann[] = [],
+  form: FormOptions = { fields: {}, flatten: false },
+): Promise<BuildResult> {
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
-  const loaded = new Map<string, PDFDocument>();
   const fonts = new Map<string, PDFFont>();
   const images = new Map<string, PDFImage>();
   let fontFallback = false;
@@ -60,13 +68,24 @@ export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>
     return img;
   }
 
+  // Pages of one file are copied together, so a field with boxes on several pages stays one field.
+  const sources = new Map<string, PDFDocument>();
+  let flattenFailed = false;
+  const copies = new Map<string, PDFPage[]>();
+  for (const docId of new Set(pages.map((p) => p.docId))) {
+    const filled = await filledSource(docs[docId], form.fields, form.flatten);
+    if (filled.flattenFailed) flattenFailed = true;
+    sources.set(docId, filled.pdf);
+    const indices = pages.filter((p) => p.docId === docId).map((p) => p.index);
+    const copied = await out.copyPages(filled.pdf, indices);
+    copies.set(docId, copied);
+  }
+  const taken = new Map<string, number>();
+
   for (const ref of pages) {
-    let src = loaded.get(ref.docId);
-    if (!src) {
-      src = await docs[ref.docId].lib;
-      loaded.set(ref.docId, src);
-    }
-    const [copy] = await out.copyPages(src, [ref.index]);
+    const n = taken.get(ref.docId) ?? 0;
+    taken.set(ref.docId, n + 1);
+    const copy = copies.get(ref.docId)![n];
     const size = docs[ref.docId].sizes[ref.index];
     copy.setRotation(degrees((size.rotate + ref.rotation) % 360));
     out.addPage(copy);
@@ -78,11 +97,13 @@ export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>
     }
   }
 
+  if (!form.flatten || flattenFailed) rebuildForm(out, [...sources.values()].filter(hasForm));
+
   const first = pages[0] && docs[pages[0].docId];
   if (first) out.setTitle(stripExt(first.name));
   out.setProducer("Pliego");
   out.setCreator("Pliego");
-  return { bytes: await out.save(), fontFallback };
+  return { bytes: await out.save(), fontFallback, flattenFailed };
 }
 
 type Cover = Box & { color: string };

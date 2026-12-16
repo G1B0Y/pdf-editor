@@ -1,0 +1,168 @@
+import {
+  PDFButton,
+  PDFCheckBox,
+  PDFSignature,
+  PDFDict,
+  PDFDocument,
+  PDFDropdown,
+  PDFName,
+  PDFObjectCopier,
+  PDFOptionList,
+  PDFRadioGroup,
+  PDFRef,
+  PDFTextField,
+} from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import type { Fields, SourceDoc } from "../store";
+import { builtinFile, fontUrl } from "../annotations/fonts";
+
+const SEP = "\u0000";
+
+export function hasForm(pdf: PDFDocument) {
+  const acro = pdf.catalog.lookup(PDFName.of("AcroForm"));
+  if (!(acro instanceof PDFDict)) return false;
+  const fields = acro.lookup(PDFName.of("Fields"));
+  return !!fields && "size" in (fields as object) && (fields as unknown as { size(): number }).size() > 0;
+}
+
+export type FilledSource = { pdf: PDFDocument; flattened: boolean; flattenFailed: boolean };
+
+/**
+ * The document pages are copied from: the file as opened when its form is untouched,
+ * otherwise a fresh copy with the values written in (and the fields fixed into the page if asked).
+ */
+export async function filledSource(doc: SourceDoc, fields: Fields, flatten: boolean): Promise<FilledSource> {
+  const base = await doc.lib;
+  const own = Object.entries(fields).filter(([k]) => k.startsWith(doc.id + SEP));
+  if (!hasForm(base) || (!own.length && !flatten)) return { pdf: base, flattened: false, flattenFailed: false };
+
+  const pdf = await fill(doc, own);
+  if (!flatten) return { pdf, flattened: false, flattenFailed: false };
+  const form = pdf.getForm();
+  try {
+    // Fields with nothing drawn (an empty signature field, a bare button) cannot be fixed into the page; they go.
+    for (const f of form.getFields()) {
+      const bare = f.acroField.getWidgets().every((w) => !w.getAppearances()?.normal);
+      if (bare && (f instanceof PDFSignature || f instanceof PDFButton)) form.removeField(f);
+    }
+    form.flatten({ updateFieldAppearances: false });
+    dropDeletedAnnots(pdf);
+    return { pdf, flattened: true, flattenFailed: false };
+  } catch {
+    // A half-flattened file is worse than an editable one: start again without flattening.
+    return { pdf: await fill(doc, own), flattened: false, flattenFailed: true };
+  }
+}
+
+async function fill(doc: SourceDoc, own: [string, unknown][]) {
+  const pdf = await PDFDocument.load(doc.bytes, { updateMetadata: false });
+  pdf.registerFontkit(fontkit);
+  const form = pdf.getForm();
+  for (const [key, value] of own) {
+    const field = form.getFieldMaybe(key.slice(key.indexOf(SEP) + 1));
+    if (!field) continue;
+    try {
+      if (field instanceof PDFTextField) {
+        let text = String(value ?? "");
+        const max = field.getMaxLength();
+        if (max && text.length > max) text = text.slice(0, max);
+        field.setText(text || undefined);
+        // Write the text at the size Pliego showed it (see fieldFontSize), not at a size that overflows the box.
+        const size = writtenSize(field);
+        if (size) field.setFontSize(size);
+      } else if (field instanceof PDFCheckBox) {
+        if (value === true) field.check();
+        else field.uncheck();
+      } else if (field instanceof PDFRadioGroup) {
+        if (value) field.select(String(value));
+        else field.clear();
+      } else if (field instanceof PDFDropdown) {
+        if (value) field.select(String(value));
+        else field.clear();
+      } else if (field instanceof PDFOptionList) {
+        const list = Array.isArray(value) ? value.map(String) : value ? [String(value)] : [];
+        if (list.length) field.select(list);
+        else field.clear();
+      }
+    } catch {
+      /* A value the field does not accept is left as it was. */
+    }
+  }
+  try {
+    form.updateFieldAppearances();
+  } catch {
+    // Helvetica cannot write some characters; a full Unicode font can.
+    const bytes = new Uint8Array(await (await fetch(fontUrl(builtinFile("sans", false, false)))).arrayBuffer());
+    form.updateFieldAppearances(await pdf.embedFont(bytes));
+  }
+  return pdf;
+}
+
+/** Mirrors fieldFontSize: the DA size when it fits, 11 pt for paragraphs, a size that fits the line otherwise. */
+function writtenSize(field: PDFTextField): number | null {
+  const da = field.acroField.getDefaultAppearance() ?? field.acroField.getWidgets()[0]?.getDefaultAppearance() ?? "";
+  const m = /([\d.]+)\s+Tf/.exec(da);
+  const size = m ? Number(m[1]) : 0;
+  const rect = field.acroField.getWidgets()[0]?.getRectangle();
+  if (!rect) return null;
+  const inner = Math.min(rect.width, rect.height) - 2;
+  if (field.isMultiline()) return size > 0 && size <= 24 ? null : 11;
+  if (size > 0) return size > inner * 0.8 ? Math.floor(inner * 0.8) : null;
+  return Math.round(Math.max(6, Math.min(inner * 0.72, 14)));
+}
+
+/** Flattening deletes the field widgets but can leave the page pointing at them. */
+function dropDeletedAnnots(pdf: PDFDocument) {
+  for (const page of pdf.getPages()) {
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    for (let i = annots.size() - 1; i >= 0; i--) {
+      const ref = annots.get(i);
+      if (ref instanceof PDFRef && !pdf.context.lookup(ref)) annots.remove(i);
+    }
+  }
+}
+
+/**
+ * Pages copied into a new document keep their field widgets but lose the form that lists them.
+ * This lists them again, so the downloaded PDF can still be filled in.
+ */
+export function rebuildForm(out: PDFDocument, sources: PDFDocument[]) {
+  const ctx = out.context;
+  const roots: PDFRef[] = [];
+  const seen = new Set<string>();
+  for (const page of out.getPages()) {
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i);
+      if (!(ref instanceof PDFRef)) continue;
+      let dict = ctx.lookup(ref);
+      if (!(dict instanceof PDFDict) || dict.get(PDFName.of("Subtype")) !== PDFName.of("Widget")) continue;
+      let root = ref;
+      let parent = dict.get(PDFName.of("Parent"));
+      while (parent instanceof PDFRef) {
+        root = parent;
+        dict = ctx.lookup(parent);
+        if (!(dict instanceof PDFDict)) break;
+        parent = dict.get(PDFName.of("Parent"));
+      }
+      if (!seen.has(root.toString())) {
+        seen.add(root.toString());
+        roots.push(root);
+      }
+    }
+  }
+  if (!roots.length) return;
+  const acro = ctx.obj({ Fields: roots });
+  const src = sources.find(hasForm);
+  const srcAcro = src?.catalog.lookup(PDFName.of("AcroForm"));
+  if (src && srcAcro instanceof PDFDict) {
+    const copier = PDFObjectCopier.for(src.context, ctx);
+    for (const k of ["DA", "DR", "Q"]) {
+      const v = srcAcro.get(PDFName.of(k));
+      if (v) acro.set(PDFName.of(k), copier.copy(v));
+    }
+  }
+  out.catalog.set(PDFName.of("AcroForm"), ctx.register(acro));
+}

@@ -5,6 +5,17 @@ import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
 import type { Ann } from "../annotations/types";
 import { AnnotationLayer, type LayerControl } from "../annotations/AnnotationLayer";
+import { FormLayer } from "../forms/FormLayer";
+import type { FieldValue } from "../forms/fields";
+import type { Box } from "../annotations/types";
+import type { Fields } from "../store";
+
+export type FormControl = {
+  values: Fields;
+  onChange: (key: string, value: FieldValue) => void;
+  highlight: boolean;
+  onSign: (pageId: string, box: Box) => void;
+};
 
 type Props = {
   pages: PageRef[];
@@ -18,6 +29,7 @@ type Props = {
   onZoomStep: (dir: 1 | -1) => void;
   annsByPage: Map<string, Ann[]>;
   control: LayerControl;
+  form: FormControl;
   fontsReady: boolean;
 };
 
@@ -26,7 +38,7 @@ const EMPTY: Ann[] = [];
 export type DeskHandle = { scrollTo: (id: string) => void };
 
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, fontsReady },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, fontsReady },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -90,7 +102,19 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
   const sel = new Set(selected);
 
   return (
-    <div className="desk desk-read" ref={scroller} tabIndex={-1} aria-label="Vista de lectura" data-tool={control.tool}>
+    <div
+      className="desk desk-read"
+      ref={scroller}
+      tabIndex={-1}
+      aria-label="Vista de lectura"
+      data-tool={control.tool}
+      onPointerDown={(e) => {
+        // With the selection tool the page lets clicks through to its form fields; a click elsewhere drops the selection.
+        const t = e.target as HTMLElement;
+        if (control.tool === "select" && control.selectedId && !t.closest("[data-ann], [data-handle], .ann-editor, .propsbar"))
+          control.dispatch({ type: "selectAnn", id: null });
+      }}
+    >
       <div className="desk-column" key={dealKey}>
         {pages.map((p, i) => {
           const doc = docs[p.docId];
@@ -109,6 +133,20 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
             >
               <div className="paper paper-page" style={{ width: w, height: h }}>
                 <PageCanvas doc={doc} index={p.index} width={w} rotation={p.rotation} />
+                <FormLayer
+                  doc={doc}
+                  index={p.index}
+                  W={base.width}
+                  H={base.height}
+                  scale={w / size.width}
+                  rotation={p.rotation}
+                  values={form.values}
+                  onChange={form.onChange}
+                  active={control.tool === "select"}
+                  highlight={form.highlight}
+                  onSign={(box) => form.onSign(p.id, box)}
+                  anns={annsByPage.get(p.id) ?? EMPTY}
+                />
                 <AnnotationLayer
                   pageId={p.id}
                   W={base.width}

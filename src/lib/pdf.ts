@@ -106,7 +106,8 @@ export async function renderPage(
     off.width = Math.floor(viewport.width);
     off.height = Math.floor(viewport.height);
     if (signal.aborted) return false;
-    task = page.render({ canvas: off, viewport });
+    // Form fields are drawn by Pliego on top of the page, with the values being typed.
+    task = page.render({ canvas: off, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS });
     await task.promise;
     if (signal.aborted) return false;
     canvas.width = off.width;

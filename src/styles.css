@@ -1412,6 +1412,197 @@ kbd {
   white-space: nowrap;
 }
 
+/* With the selection tool, clicks pass through the page to its form fields, except on annotations. */
+.ann-overlay[data-interactive="true"][data-tool="select"] {
+  pointer-events: none;
+}
+
+/* ---------- Form fields ---------- */
+
+.form-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center;
+  pointer-events: none;
+}
+
+.fm {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  transition: background-color var(--motion-150) var(--ease-out);
+}
+
+/* Fields to fill show as a soft cyan wash, firmer under the pointer and while typing. */
+.form-layer[data-highlight="true"] .fm:not([data-kind="signature"]) {
+  background-image: linear-gradient(rgb(11 122 150 / 0.1), rgb(11 122 150 / 0.1));
+}
+
+.form-layer[data-active="true"] .fm:hover {
+  background-image: linear-gradient(rgb(11 122 150 / 0.16), rgb(11 122 150 / 0.16));
+}
+
+.form-layer[data-active="true"] .fm:focus-within {
+  outline: 1px solid var(--cyan);
+  outline-offset: 0.5px;
+  background-image: none;
+}
+
+.fm-input,
+.fm-check,
+.fm-radio,
+.fm-sign {
+  pointer-events: none;
+}
+
+.form-layer[data-active="true"] :is(.fm-input, .fm-check, .fm-radio, .fm-sign) {
+  pointer-events: auto;
+}
+
+.fm-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  font-family: "Pliego Sans", Helvetica, Arial, sans-serif;
+  line-height: 1.15;
+  resize: none;
+}
+
+textarea.fm-input {
+  padding-top: 2px;
+  overflow: auto;
+}
+
+select.fm-input:not([multiple]) {
+  appearance: none;
+  padding-right: 10px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23535b69' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 2px center / 6px 4px;
+}
+
+.fm-list {
+  overflow-y: auto;
+}
+
+.fm-list option:checked {
+  background: rgb(11 122 150 / 0.25) linear-gradient(rgb(11 122 150 / 0.25), rgb(11 122 150 / 0.25));
+}
+
+.fm-check,
+.fm-radio {
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  outline: none;
+  cursor: pointer;
+  background: transparent no-repeat center / 80% 80%;
+}
+
+.fm-radio {
+  border-radius: 50%;
+}
+
+.fm[data-kind="radio"] {
+  border-radius: 50%;
+}
+
+.fm-check:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.5' stroke='%23111' stroke-width='2.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.fm-radio:checked {
+  background-image: radial-gradient(circle, #111 0 32%, transparent 34%);
+  background-size: 100% 100%;
+}
+
+.fm-sign {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  border: 1px dashed var(--cyan);
+  border-radius: 2px;
+  background: rgb(11 122 150 / 0.06);
+  color: var(--cyan);
+  font: 600 9px/1 var(--font);
+  cursor: pointer;
+  transition: background-color var(--motion-100) var(--ease-out);
+}
+
+.fm-sign:hover {
+  background: rgb(11 122 150 / 0.14);
+}
+
+.fm-sign:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.fm-static {
+  width: 100%;
+  overflow: hidden;
+  padding: 0 2px;
+  font-family: "Pliego Sans", Helvetica, Arial, sans-serif;
+  line-height: 1.15;
+  white-space: nowrap;
+  align-self: center;
+}
+
+.fm-static[data-multiline="true"] {
+  align-self: flex-start;
+  white-space: pre-wrap;
+}
+
+.fm-static-mark {
+  text-align: center;
+  line-height: 1;
+}
+
+.formbar .pb-hint {
+  padding-left: 8px;
+}
+
+.pb-text {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 var(--t-13) / 1 var(--font);
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-100) var(--ease-out),
+    color var(--motion-100) var(--ease-out);
+}
+
+.pb-text:hover {
+  background: var(--chrome-2);
+}
+
+.pb-text[aria-pressed="true"] {
+  background: var(--cyan-wash);
+  border-color: rgb(11 122 150 / 0.3);
+  color: var(--cyan);
+}
+
+.pb-label {
+  padding: 0 4px 0 6px;
+  color: var(--graphite);
+  font-size: var(--t-13);
+  white-space: nowrap;
+}
+
 /* Cursor says what a press on the page will do. */
 .desk[data-tool="text"] .ann-overlay {
   cursor: text;

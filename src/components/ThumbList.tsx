@@ -20,6 +20,8 @@ import type { Action, PageRef, SourceDoc } from "../store";
 import { PageCanvas } from "./PageCanvas";
 import type { Ann } from "../annotations/types";
 import { AnnotationLayer } from "../annotations/AnnotationLayer";
+import { FormLayer } from "../forms/FormLayer";
+import { useFormValues } from "../forms/context";
 
 const EMPTY: Ann[] = [];
 
@@ -260,6 +262,7 @@ function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: Sourc
   const h = turned ? size.width : size.height;
   const scale = (box - 8) / Math.max(w, h);
   const angle = useAngle(page.rotation);
+  const values = useFormValues();
 
   return (
     <span className="thumb-box" style={{ width: box, height: box }}>
@@ -268,6 +271,7 @@ function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: Sourc
         style={{ width: Math.round(w * scale), height: Math.round(h * scale), transform: `rotate(${angle}deg)` }}
       >
         <PageCanvas doc={doc} index={page.index} width={Math.round(w * scale)} cache />
+        <FormLayer doc={doc} index={page.index} W={w} H={h} scale={Math.round(w * scale) / w} rotation={0} values={values} />
         {anns.length > 0 && (
           <AnnotationLayer pageId={page.id} W={w} H={h} scale={Math.round(w * scale) / w} rotation={0} anns={anns} fontsReady={fontsReady} />
         )}

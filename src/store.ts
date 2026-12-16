@@ -2,6 +2,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PDFDocument } from "pdf-lib";
 import type { PageSize } from "./lib/pdf";
 import type { Ann } from "./annotations/types";
+import type { FieldValue } from "./forms/fields";
 
 export type SourceDoc = {
   id: string;
@@ -22,13 +23,17 @@ export type PageRef = {
 };
 
 /** Everything undo and redo step through. */
-export type Snapshot = { pages: PageRef[]; anns: Ann[] };
+/** Form values the user changed, by field key (document and field name). */
+export type Fields = Record<string, FieldValue>;
+
+export type Snapshot = { pages: PageRef[]; anns: Ann[]; fields: Fields };
 
 export type State = {
   docs: Record<string, SourceDoc>;
   pages: PageRef[];
   /** Annotations of every page, in drawing order. Those of removed pages stay, so undo brings them back. */
   anns: Ann[];
+  fields: Fields;
   past: Snapshot[];
   future: Snapshot[];
   selected: string[];
@@ -40,18 +45,19 @@ export type State = {
 };
 
 /** Changes exist if pages or annotations differ from the saved ones; undoing back to them clears it. */
-export const isDirty = (s: State) => s.pages !== s.saved.pages || s.anns !== s.saved.anns;
+export const isDirty = (s: State) => s.pages !== s.saved.pages || s.anns !== s.saved.anns || s.fields !== s.saved.fields;
 
 export const initialState: State = {
   docs: {},
   pages: [],
   anns: [],
+  fields: {},
   past: [],
   future: [],
   selected: [],
   anchor: null,
   annSel: null,
-  saved: { pages: [], anns: [] },
+  saved: { pages: [], anns: [], fields: {} },
 };
 
 export type Action =
@@ -70,13 +76,14 @@ export type Action =
   | { type: "updateAnn"; ann: Ann }
   | { type: "removeAnn"; id: string }
   | { type: "selectAnn"; id: string | null }
+  | { type: "setField"; key: string; value: FieldValue }
   | { type: "close" };
 
 const HISTORY_LIMIT = 100;
 let seq = 0;
 export const uid = (p: string) => `${p}${(++seq).toString(36)}${Date.now().toString(36).slice(-4)}`;
 
-const snap = (s: State): Snapshot => ({ pages: s.pages, anns: s.anns });
+const snap = (s: State): Snapshot => ({ pages: s.pages, anns: s.anns, fields: s.fields });
 
 function commit(state: State, pages: PageRef[], extra: Partial<State> = {}): State {
   return {
@@ -101,7 +108,7 @@ export function reducer(state: State, action: Action): State {
       const pages = [...state.pages.slice(0, at), ...added, ...state.pages.slice(at)];
       // The very first file is a starting point, not an edit: nothing to undo or download yet.
       if (state.pages.length === 0) {
-        return { ...state, docs, pages, past: [], future: [], saved: { pages, anns: state.anns }, selected: [], anchor: null };
+        return { ...state, docs, pages, past: [], future: [], saved: { pages, anns: state.anns, fields: state.fields }, selected: [], anchor: null };
       }
       return commit({ ...state, docs }, pages, { selected: added.map((p) => p.id), anchor: added[0]?.id ?? null });
     }
@@ -182,6 +189,11 @@ export function reducer(state: State, action: Action): State {
         anns: state.anns.filter((a) => a.id !== action.id),
         annSel: state.annSel === action.id ? null : state.annSel,
       });
+    }
+    case "setField": {
+      const before = state.fields[action.key];
+      if (JSON.stringify(before) === JSON.stringify(action.value)) return state;
+      return commit(state, state.pages, { fields: { ...state.fields, [action.key]: action.value } });
     }
     case "selectAnn":
       return state.annSel === action.id ? state : { ...state, annSel: action.id, selected: action.id ? [] : state.selected };

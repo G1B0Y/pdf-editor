@@ -16,10 +16,17 @@ import type { LayerControl } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
 import { PropsBar } from "./annotations/PropsBar";
 import { SignatureDialog, type SavedSignature } from "./annotations/SignatureDialog";
+import { FormBar } from "./forms/FormBar";
+import { FormValues } from "./forms/context";
+import { formInfo, type FieldValue } from "./forms/fields";
+import type { FormControl } from "./components/Desk";
+import type { Box } from "./annotations/types";
 import { translate } from "./annotations/geometry";
 import { loadBundledFonts, localFamilies, prepareLocalFont, requestLocalFonts } from "./annotations/fonts";
 
 const PROPS_KEY = "pliego.toolProps";
+
+const FLATTEN_KEY = "pliego.flattenForm";
 
 function loadProps(): ToolProps {
   try {
@@ -87,6 +94,11 @@ export default function App() {
   const [fontsReady, setFontsReady] = useState(false);
   const [localFonts, setLocalFonts] = useState<string[]>([]);
   const [showSignature, setShowSignature] = useState(false);
+  /** A signature field that asked for a signature: it goes there instead of the middle of the page. */
+  const [sigTarget, setSigTarget] = useState<{ pageId: string; box: Box } | null>(null);
+  const [formFields, setFormFields] = useState(0);
+  const [highlightFields, setHighlightFields] = useState(true);
+  const [flattenForm, setFlattenForm] = useState(() => localStorage.getItem(FLATTEN_KEY) === "1");
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const desk = useRef<DeskHandle>(null);
@@ -199,7 +211,16 @@ export default function App() {
       setSaving(true);
       try {
         const ids = new Set(list.map((p) => p.id));
-        const { bytes, fontFallback } = await buildPdf(list, docs, state.anns.filter((a) => ids.has(a.pageId)));
+        const { bytes, fontFallback, flattenFailed } = await buildPdf(list, docs, state.anns.filter((a) => ids.has(a.pageId)), {
+          fields: state.fields,
+          flatten: flattenForm,
+        });
+        if (flattenFailed) {
+          notify({
+            tone: "error",
+            message: "Algunos campos no se pudieron fijar en la página; el PDF se descargó con el formulario editable.",
+          });
+        }
         if (fontFallback) {
           notify({
             tone: "error",
@@ -212,7 +233,7 @@ export default function App() {
           which === "selection" ? `${base} (extracto).pdf` : sources > 1 ? `${base} (unido).pdf` : `${base} (editado).pdf`;
         downloadBytes(bytes, name);
         if (which === "all") dispatch({ type: "saved" });
-        if (!fontFallback) notify({ message: `PDF descargado: ${name}` });
+        if (!fontFallback && !flattenFailed) notify({ message: `PDF descargado: ${name}` });
       } catch (err) {
         notify({
           tone: "error",
@@ -225,7 +246,7 @@ export default function App() {
         setSaving(false);
       }
     },
-    [docs, pages, selected, notify, state.anns],
+    [docs, pages, selected, notify, state.anns, state.fields, flattenForm],
   );
 
   /* ---------- Page actions ---------- */
@@ -292,13 +313,22 @@ export default function App() {
   const placeSignature = useCallback(
     (sig: SavedSignature) => {
       setShowSignature(false);
-      const page = targetPage();
-      if (!page) return;
-      const s = Math.min(160, page.W * 0.4) / sig.w;
-      const w = sig.w * s;
-      const h = sig.h * s;
-      const x = (page.W - w) / 2;
-      const y = page.H * 0.7 - h / 2;
+      setSigTarget(null);
+      const page = sigTarget ? { ref: pages.find((p) => p.id === sigTarget.pageId)! } : targetPage();
+      if (!page?.ref) return;
+      let s: number, x: number, y: number;
+      if (sigTarget) {
+        // Fit the signature inside the field, centred.
+        const b = sigTarget.box;
+        s = Math.min((b.w * 0.92) / sig.w, (b.h * 0.85) / sig.h);
+        x = b.x + (b.w - sig.w * s) / 2;
+        y = b.y + (b.h - sig.h * s) / 2;
+      } else {
+        const t = targetPage()!;
+        s = Math.min(160, t.W * 0.4) / sig.w;
+        x = (t.W - sig.w * s) / 2;
+        y = t.H * 0.7 - (sig.h * s) / 2;
+      }
       dispatch({
         type: "addAnn",
         ann: {
@@ -312,8 +342,31 @@ export default function App() {
       });
       setTool("select");
     },
-    [targetPage],
+    [targetPage, sigTarget, pages],
   );
+
+  const formControl = useMemo<FormControl>(
+    () => ({
+      values: state.fields,
+      onChange: (key: string, value: FieldValue) => dispatch({ type: "setField", key, value }),
+      highlight: highlightFields,
+      onSign: (pageId, box) => {
+        setSigTarget({ pageId, box });
+        setShowSignature(true);
+      },
+    }),
+    [state.fields, highlightFields],
+  );
+
+  useEffect(() => {
+    let live = true;
+    Promise.all(Object.values(docs).map(formInfo)).then((infos) => {
+      if (live) setFormFields(infos.reduce((n, i) => n + (i?.fields ?? 0), 0));
+    });
+    return () => {
+      live = false;
+    };
+  }, [docs]);
 
   /** The properties shown: those of the selected annotation, or of the tool about to draw. */
   const propsCtx: AnnKind | "edittext" | null = selectedAnn
@@ -450,7 +503,7 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
+      if (t.closest("input, textarea, select, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
 
@@ -622,6 +675,7 @@ export default function App() {
   }
 
   return (
+    <FormValues.Provider value={state.fields}>
     <div className="app" data-view={view}>
       <TopBar
         name={docName}
@@ -690,7 +744,19 @@ export default function App() {
               onZoomStep={stepZoom}
               annsByPage={annsByPage}
               control={control}
+              form={formControl}
               fontsReady={fontsReady}
+            />
+            <FormBar
+              open={!propsCtx && formFields > 0}
+              fields={formFields}
+              highlight={highlightFields}
+              flatten={flattenForm}
+              onHighlight={setHighlightFields}
+              onFlatten={(v) => {
+                setFlattenForm(v);
+                localStorage.setItem(FLATTEN_KEY, v ? "1" : "0");
+              }}
             />
             <ToolPalette tool={tool} onTool={chooseTool} />
             <PropsBar
@@ -758,10 +824,18 @@ export default function App() {
         onCancel={() => setConfirmClose(false)}
         onConfirm={closeDoc}
       />
-      <SignatureDialog open={showSignature} onClose={() => setShowSignature(false)} onPlace={placeSignature} />
+      <SignatureDialog
+        open={showSignature}
+        onClose={() => {
+          setShowSignature(false);
+          setSigTarget(null);
+        }}
+        onPlace={placeSignature}
+      />
       {input}
       {imagePicker}
       {overlays}
     </div>
+    </FormValues.Provider>
   );
 }

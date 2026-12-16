@@ -44,9 +44,19 @@ Con **Editar texto del PDF** (`E`) cada línea o párrafo de la página se marca
 
 Límites: una línea con partes en negrita y partes normales queda con un solo estilo; el texto escaneado (imagen) necesita OCR, que llegará en una fase posterior.
 
+## Fase 4: formularios
+
+Si el PDF tiene un formulario, sus campos se marcan en celeste y se rellenan directamente en la página con la herramienta **Seleccionar** (`V`):
+
+- Texto de una o varias líneas, casillas, opciones, listas desplegables y listas de selección múltiple. `Tab` pasa al siguiente campo.
+- Los campos de firma muestran **Firmar aquí**: la firma se dibuja una vez y se coloca ajustada al recuadro.
+- Deshacer (`Ctrl Z`) recorre las respuestas una por una.
+- La barra superior indica cuántos campos hay, permite dejar de **Resaltar campos** y elegir cómo descargar:
+  - **Editable:** el PDF sigue siendo un formulario y se puede cambiar en otros programas.
+  - **Fijo:** las respuestas quedan impresas en la página y ya no se pueden modificar.
+
 ## Próximas fases
 
-4. Formularios.
 5. App instalable (PWA) y OCR para PDF escaneados.
 
 ## Desarrollo
