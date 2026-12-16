@@ -23,10 +23,10 @@ export class PdfOpenError extends Error {
   }
 }
 
-export async function openPdf(bytes: Uint8Array): Promise<LoadedPdf> {
+export async function openPdf(bytes: Uint8Array, password?: string): Promise<LoadedPdf> {
   // pdf.js takes ownership of the buffer it gets, so it receives a copy:
   // the original bytes are kept for pdf-lib, which writes the final file.
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+  const task = pdfjs.getDocument({ data: bytes.slice(), password });
   let proxy: PDFDocumentProxy;
   try {
     proxy = await task.promise;
@@ -35,6 +35,10 @@ export async function openPdf(bytes: Uint8Array): Promise<LoadedPdf> {
     if (name === "PasswordException") throw new PdfOpenError("password", "password");
     if (name === "InvalidPDFException") throw new PdfOpenError("invalid", "invalid");
     throw new PdfOpenError("unknown", String(err));
+  }
+  if (proxy.numPages < 1) {
+    await task.destroy();
+    throw new PdfOpenError("invalid", "no pages");
   }
   const sizes: PageSize[] = [];
   for (let i = 1; i <= proxy.numPages; i++) {
@@ -55,6 +59,7 @@ export function displaySize(size: PageSize, extra: number) {
 
 // A small queue so a long document does not start hundreds of renders at once.
 const MAX_CONCURRENT = 3;
+const MAX_PIXELS = 16_000_000;
 let running = 0;
 const waiting: Array<() => void> = [];
 
@@ -99,7 +104,11 @@ export async function renderPage(
     const rotation = (page.rotate + extraRotation) % 360;
     const base = page.getViewport({ scale: 1, rotation });
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const scale = (cssWidth / base.width) * dpr;
+    let scale = (cssWidth / base.width) * dpr;
+    // Browsers refuse canvases past a size (Safari on iPhone and iPad: 16.7 megapixels) and draw
+    // nothing at all; very large or zoomed pages are drawn a little softer instead.
+    const pixels = base.width * base.height * scale * scale;
+    if (pixels > MAX_PIXELS) scale *= Math.sqrt(MAX_PIXELS / pixels);
     const viewport = page.getViewport({ scale, rotation });
     // Draw into a fresh canvas and swap it in, so the old image stays visible while zooming.
     const off = document.createElement("canvas");

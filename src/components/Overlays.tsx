@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FileOutput, RotateCcw, RotateCw, Trash2, X } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { Kbd } from "./IconButton";
@@ -261,6 +261,71 @@ export function CloseDialog({
         Tu documento de {pagesLabel(pages)} tiene cambios que aún no descargaste y se pierden al cerrar. El
         archivo original no se modifica.
       </p>
+    </Dialog>
+  );
+}
+
+/** Asks for the password of a file that cannot be opened without one. */
+export function PasswordDialog({
+  request,
+  onAnswer,
+}: {
+  request: { name: string; wrong: boolean } | null;
+  onAnswer: (password: string | null) => void;
+}) {
+  const [value, setValue] = useState("");
+  const [shown, setShown] = useState(request);
+  if (request && request !== shown) {
+    // A new question (or the same file after a wrong try) starts empty.
+    setShown(request);
+    setValue("");
+  }
+  const r = request ?? shown;
+  return (
+    <Dialog
+      open={!!request}
+      title={`«${r?.name ?? ""}» pide contraseña`}
+      onClose={() => onAnswer(null)}
+      footer={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={() => onAnswer(null)}>
+            Cancelar
+          </button>
+          <button type="submit" form="password-form" className="btn btn-primary" disabled={!value}>
+            Abrir
+          </button>
+        </>
+      }
+    >
+      <form
+        id="password-form"
+        className="pw-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value) onAnswer(value);
+        }}
+      >
+        <label className="pw-label" htmlFor="pdf-password">
+          Contraseña del PDF
+        </label>
+        <input
+          id="pdf-password"
+          className="pw-input"
+          type="password"
+          autoComplete="off"
+          autoFocus
+          value={value}
+          aria-invalid={r?.wrong || undefined}
+          aria-describedby={r?.wrong ? "pdf-password-error" : undefined}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        {r?.wrong && (
+          <p id="pdf-password-error" className="pw-error" role="alert">
+            Esa contraseña no abre el archivo. Revisa mayúsculas y acentos y vuelve a escribirla.
+          </p>
+        )}
+        <p className="pw-hint">La contraseña solo se usa en este equipo para abrir el archivo.</p>
+      </form>
     </Dialog>
   );
 }

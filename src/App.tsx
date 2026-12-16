@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { EncryptedPDFError, PDFDocument } from "pdf-lib";
+import type { PDFDocument } from "pdf-lib";
 import { FilePlus2, Undo2 } from "lucide-react";
 import { initialState, isDirty, reducer, uid, type SourceDoc } from "./store";
 import { PdfOpenError, displaySize, openPdf } from "./lib/pdf";
 import { buildPdf, downloadBytes, stripExt } from "./lib/export";
+import { loadWritable } from "./lib/decrypt";
 import { modKey } from "./lib/presence";
 import { pagesLabel } from "./lib/format";
 import { CropMarks, Welcome } from "./components/Welcome";
 import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
 import { Desk, type DeskHandle } from "./components/Desk";
-import { CloseDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
+import { CloseDialog, PasswordDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
 import { DEFAULT_PROPS, TOOL_KEYS, type Ann, type AnnKind, type Tool, type ToolProps } from "./annotations/types";
 import type { LayerControl } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
@@ -110,6 +111,7 @@ export default function App() {
   const imageInput = useRef<HTMLInputElement>(null);
   const desk = useRef<DeskHandle>(null);
   const toastSeq = useRef(0);
+  const savingRef = useRef(false);
 
   const hasDoc = Object.keys(state.docs).length > 0;
   const dirty = isDirty(state);
@@ -131,6 +133,23 @@ export default function App() {
   useEffect(() => {
     if (hasDoc && !fontsReady) loadBundledFonts().then(() => setFontsReady(true));
   }, [hasDoc, fontsReady]);
+
+  /** The file asking for a password, and how to answer it. */
+  const [pwRequest, setPwRequest] = useState<{ name: string; wrong: boolean; answer: (p: string | null) => void } | null>(null);
+  const askPassword = useCallback(
+    (name: string, wrong: boolean) =>
+      new Promise<string | null>((resolve) =>
+        setPwRequest({
+          name,
+          wrong,
+          answer: (p) => {
+            setPwRequest(null);
+            resolve(p);
+          },
+        }),
+      ),
+    [],
+  );
 
   const notify = useCallback((t: Omit<ToastData, "id">) => setToast({ ...t, id: ++toastSeq.current }), []);
   const clearToast = useCallback(() => setToast(null), []);
@@ -158,30 +177,42 @@ export default function App() {
         setBusy(`Abriendo ${file.name}…`);
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
-          const { proxy, sizes } = await openPdf(bytes);
-          // pdf-lib reads the same bytes in the background; it writes the file at download time.
-          const lib = new Promise<PDFDocument>((resolve, reject) =>
-            setTimeout(() => PDFDocument.load(bytes, { updateMetadata: false }).then(resolve, reject), 50),
-          );
-          lib.catch((err) => {
-            if (err instanceof EncryptedPDFError) {
-              notify({
-                tone: "error",
-                message: `«${file.name}» tiene restricciones de seguridad. Puedes verlo y ordenarlo, pero aún no se puede descargar modificado.`,
-              });
+          let password: string | undefined;
+          let loaded: Awaited<ReturnType<typeof openPdf>> | null = null;
+          while (!loaded) {
+            try {
+              loaded = await openPdf(bytes, password);
+            } catch (err) {
+              if (!(err instanceof PdfOpenError && err.kind === "password")) throw err;
+              setBusy(null);
+              const answer = await askPassword(file.name, password !== undefined);
+              if (answer == null) break;
+              password = answer;
+              setBusy(`Abriendo ${file.name}…`);
             }
+          }
+          if (!loaded) continue;
+          const { proxy, sizes } = loaded;
+          // pdf-lib reads the same bytes in the background; it writes the file at download time.
+          // Encrypted files are decrypted for it, with the password given if there was one.
+          const lib = new Promise<PDFDocument>((resolve, reject) =>
+            setTimeout(() => loadWritable(bytes, password).then(resolve, reject), 50),
+          );
+          lib.catch(() => {
+            notify({
+              tone: "error",
+              message: `«${file.name}» se puede ver y ordenar, pero su estructura interna no permite descargarlo modificado. Prueba a imprimirlo como PDF desde el navegador y abrir esa copia.`,
+            });
           });
-          opened.push({ id: uid("d"), name: file.name, bytes, proxy, sizes, lib });
+          opened.push({ id: uid("d"), name: file.name, bytes, password, proxy, sizes, lib });
         } catch (err) {
           const kind = err instanceof PdfOpenError ? err.kind : "unknown";
           notify({
             tone: "error",
             message:
-              kind === "password"
-                ? `«${file.name}» está protegido con contraseña. Quítale la contraseña y vuelve a abrirlo.`
-                : kind === "invalid"
-                  ? `«${file.name}» está dañado o no es un PDF válido. Prueba a exportarlo de nuevo desde el programa que lo creó.`
-                  : `No se pudo abrir «${file.name}». Vuelve a intentarlo; si sigue fallando, prueba con otro archivo.`,
+              kind === "invalid"
+                ? `«${file.name}» está dañado o no es un PDF válido. Prueba a exportarlo de nuevo desde el programa que lo creó.`
+                : `No se pudo abrir «${file.name}». Vuelve a intentarlo; si sigue fallando, prueba con otro archivo.`,
           });
         }
       }
@@ -203,7 +234,7 @@ export default function App() {
         });
       }
     },
-    [notify, pages.length],
+    [notify, pages.length, askPassword],
   );
 
   const pickFiles = useCallback(() => fileInput.current?.click(), []);
@@ -214,7 +245,8 @@ export default function App() {
     async (which: "all" | "selection") => {
       const set = new Set(selected);
       const list = which === "all" ? pages : pages.filter((p) => set.has(p.id));
-      if (!list.length) return;
+      if (!list.length || savingRef.current) return;
+      savingRef.current = true;
       setSaving(true);
       try {
         const ids = new Set(list.map((p) => p.id));
@@ -243,14 +275,10 @@ export default function App() {
         if (which === "all") dispatch({ type: "saved" });
         if (!fontFallback && !flattenFailed) notify({ message: `PDF descargado: ${name}` });
       } catch (err) {
-        notify({
-          tone: "error",
-          message:
-            err instanceof EncryptedPDFError
-              ? "Uno de los archivos tiene restricciones de seguridad y no se puede guardar modificado. Quita sus páginas o usa una copia sin protección."
-              : "No se pudo preparar el PDF. Vuelve a intentarlo; tus cambios siguen aquí.",
-        });
+        console.error(err);
+        notify({ tone: "error", message: "No se pudo preparar el PDF. Vuelve a intentarlo; tus cambios siguen aquí." });
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
@@ -304,8 +332,10 @@ export default function App() {
       if (!page) return;
       try {
         const img = await readImage(file);
-        const w = Math.min((img.w * 72) / 96, page.W * 0.6);
-        const h = (w * img.h) / img.w;
+        // Natural size, but never more than 60 % of the page's width or 70 % of its height.
+        const k = Math.min((72 / 96), (page.W * 0.6) / img.w, (page.H * 0.7) / img.h);
+        const w = img.w * k;
+        const h = img.h * k;
         dispatch({
           type: "addAnn",
           ann: { id: uid("a"), pageId: page.ref.id, kind: "image", x: (page.W - w) / 2, y: (page.H - h) / 2, w, h, src: img.src, mime: img.mime },
@@ -614,8 +644,8 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest("input, textarea, select, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest("input, textarea, select, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
 
@@ -654,9 +684,10 @@ export default function App() {
       } else if ((k === "delete" || k === "backspace") && selectedAnn) {
         e.preventDefault();
         dispatch({ type: "removeAnn", id: selectedAnn.id });
-      } else if (k === "delete" || k === "backspace") {
+      } else if ((k === "delete" || k === "backspace") && selected.length) {
+        // Only pages chosen on purpose: a stray key never takes away the page being read.
         e.preventDefault();
-        remove(targetIds());
+        remove(selected);
       } else if (selectedAnn && k.startsWith("arrow")) {
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
@@ -687,7 +718,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selectedAnn, duplicateAnn, view, chooseTool, tool]);
+  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selected, selectedAnn, duplicateAnn, view, chooseTool, tool]);
 
   /* ---------- Files dropped anywhere on the window ---------- */
 
@@ -773,6 +804,7 @@ export default function App() {
     <>
       <Toast toast={toast} onDone={clearToast} />
       <ShortcutsDialog open={showKeys} onClose={() => setShowKeys(false)} mod={modKey} />
+      <PasswordDialog request={pwRequest} onAnswer={(p) => pwRequest?.answer(p)} />
     </>
   );
 

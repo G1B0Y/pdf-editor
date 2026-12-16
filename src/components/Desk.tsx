@@ -77,9 +77,10 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
       { root, threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
     );
     root.querySelectorAll("[data-page]").forEach((el) => io.observe(el));
+    const seen = ratios.current;
     return () => {
       io.disconnect();
-      ratios.current.clear();
+      seen.clear();
     };
   }, [pages, onCurrent]);
 

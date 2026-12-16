@@ -9,6 +9,8 @@ export type SourceDoc = {
   id: string;
   name: string;
   bytes: Uint8Array;
+  /** The password the file was opened with, if it needed one. */
+  password?: string;
   proxy: PDFDocumentProxy;
   sizes: PageSize[];
   /** pdf-lib's parse of the same bytes, started in the background when the file opens. */
@@ -209,6 +211,7 @@ export function reducer(state: State, action: Action): State {
       return state.annSel === action.id ? state : { ...state, annSel: action.id, selected: action.id ? [] : state.selected };
     case "select": {
       const { id, mode } = action;
+      if (!state.pages.some((p) => p.id === id)) return state;
       if (mode === "single") return { ...state, selected: [id], anchor: id, annSel: null };
       if (mode === "toggle") {
         const has = state.selected.includes(id);
@@ -218,8 +221,11 @@ export function reducer(state: State, action: Action): State {
           anchor: id,
         };
       }
-      const a = state.pages.findIndex((p) => p.id === (state.anchor ?? id));
       const b = state.pages.findIndex((p) => p.id === id);
+      if (b < 0) return state;
+      // The anchor may belong to a page an undo took away: the range then starts at the click.
+      const found = state.pages.findIndex((p) => p.id === state.anchor);
+      const a = found < 0 ? b : found;
       const [lo, hi] = a < b ? [a, b] : [b, a];
       return { ...state, selected: state.pages.slice(lo, hi + 1).map((p) => p.id) };
     }

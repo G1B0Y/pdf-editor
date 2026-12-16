@@ -2116,3 +2116,44 @@ select.fm-input:not([multiple]) {
   max-height: calc(100vh - 180px);
   overflow-y: auto;
 }
+
+/* ---------- Password dialog ---------- */
+
+.pw-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pw-label {
+  font-size: var(--t-15);
+  font-weight: 600;
+}
+
+.pw-input {
+  font: inherit;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.pw-input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.pw-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.dialog .pw-error {
+  color: var(--danger);
+  font-size: var(--t-13);
+}
+
+.dialog .pw-hint {
+  font-size: var(--t-13);
+}

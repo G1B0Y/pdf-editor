@@ -1,6 +1,7 @@
 import { PDFButton, PDFSignature } from "pdf-lib";
 import type { SourceDoc } from "../store";
 import { hasForm } from "./fill";
+import { fitFontSize } from "./size";
 import type { Box } from "../annotations/types";
 
 /**
@@ -176,11 +177,7 @@ export function formInfo(doc: SourceDoc): Promise<FormInfo | null> {
   return p;
 }
 
-/** The size text takes in a field: the file's setting when it fits, otherwise one that does. */
+/** The size text takes in a field on screen; see fitFontSize. */
 export function fieldFontSize(w: Widget) {
-  const inner = (w.turn % 180 ? w.box.w : w.box.h) - 2;
-  if (w.multiline) return w.fontSize > 0 && w.fontSize <= 24 ? w.fontSize : 11;
-  // Same rule as the PDF that is written (forms/fill.ts), so the screen shows what you get.
-  const fit = Math.round(Math.max(6, Math.min(inner * 0.72, 14)));
-  return w.fontSize > 0 ? (w.fontSize > inner * 0.8 ? Math.floor(inner * 0.8) : w.fontSize) : fit;
+  return fitFontSize(w.fontSize, (w.turn % 180 ? w.box.w : w.box.h) - 2, w.multiline);
 }

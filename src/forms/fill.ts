@@ -1,10 +1,10 @@
 import {
-  PDFButton,
   PDFCheckBox,
-  PDFSignature,
   PDFDict,
   PDFDocument,
   PDFDropdown,
+  PDFHexString,
+  PDFString,
   PDFName,
   PDFObjectCopier,
   PDFOptionList,
@@ -13,6 +13,8 @@ import {
   PDFTextField,
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { fitFontSize } from "./size";
+import { loadWritable } from "../lib/decrypt";
 import type { Fields, SourceDoc } from "../store";
 import { builtinFile, fontUrl } from "../annotations/fonts";
 
@@ -40,22 +42,28 @@ export async function filledSource(doc: SourceDoc, fields: Fields, flatten: bool
   if (!flatten) return { pdf, flattened: false, flattenFailed: false };
   const form = pdf.getForm();
   try {
-    // Fields with nothing drawn (an empty signature field, a bare button) cannot be fixed into the page; they go.
+    // Fields with nothing drawn (an empty signature field, a bare button) get an empty drawing,
+    // so flattening, which needs one for every field, leaves nothing where they were.
     for (const f of form.getFields()) {
-      const bare = f.acroField.getWidgets().every((w) => !w.getAppearances()?.normal);
-      if (bare && (f instanceof PDFSignature || f instanceof PDFButton)) form.removeField(f);
+      for (const w of f.acroField.getWidgets()) {
+        if (w.getAppearances()?.normal) continue;
+        const r = w.getRectangle();
+        const blank = pdf.context.formXObject([], { BBox: [0, 0, r.width, r.height] });
+        w.setNormalAppearance(pdf.context.register(blank));
+      }
     }
     form.flatten({ updateFieldAppearances: false });
     dropDeletedAnnots(pdf);
     return { pdf, flattened: true, flattenFailed: false };
-  } catch {
+  } catch (err) {
+    console.warn("Pliego: the form could not be flattened", err);
     // A half-flattened file is worse than an editable one: start again without flattening.
     return { pdf: await fill(doc, own), flattened: false, flattenFailed: true };
   }
 }
 
 async function fill(doc: SourceDoc, own: [string, unknown][]) {
-  const pdf = await PDFDocument.load(doc.bytes, { updateMetadata: false });
+  const pdf = await loadWritable(doc.bytes, doc.password);
   pdf.registerFontkit(fontkit);
   const form = pdf.getForm();
   for (const [key, value] of own) {
@@ -100,15 +108,16 @@ async function fill(doc: SourceDoc, own: [string, unknown][]) {
 
 /** Mirrors fieldFontSize: the DA size when it fits, 11 pt for paragraphs, a size that fits the line otherwise. */
 function writtenSize(field: PDFTextField): number | null {
-  const da = field.acroField.getDefaultAppearance() ?? field.acroField.getWidgets()[0]?.getDefaultAppearance() ?? "";
+  const widget = field.acroField.getWidgets()[0];
+  const da = field.acroField.getDefaultAppearance() ?? widget?.getDefaultAppearance() ?? "";
   const m = /([\d.]+)\s+Tf/.exec(da);
   const size = m ? Number(m[1]) : 0;
-  const rect = field.acroField.getWidgets()[0]?.getRectangle();
+  const rect = widget?.getRectangle();
   if (!rect) return null;
-  const inner = Math.min(rect.width, rect.height) - 2;
-  if (field.isMultiline()) return size > 0 && size <= 24 ? null : 11;
-  if (size > 0) return size > inner * 0.8 ? Math.floor(inner * 0.8) : null;
-  return Math.round(Math.max(6, Math.min(inner * 0.72, 14)));
+  // The text runs along the field unless the field itself is turned (MK /R).
+  const turned = (widget.getAppearanceCharacteristics()?.getRotation() ?? 0) % 180 !== 0;
+  const fit = fitFontSize(size, (turned ? rect.width : rect.height) - 2, field.isMultiline());
+  return fit === size ? null : fit;
 }
 
 /** Flattening deletes the field widgets but can leave the page pointing at them. */
@@ -154,6 +163,20 @@ export function rebuildForm(out: PDFDocument, sources: PDFDocument[]) {
     }
   }
   if (!roots.length) return;
+  // Two copies of one form (the same file added twice) would share field names, and a viewer
+  // treats fields with one name as one: typing in either would change both. Later copies are renamed.
+  const taken = new Set<string>();
+  for (const root of roots) {
+    const dict = ctx.lookup(root);
+    if (!(dict instanceof PDFDict)) continue;
+    const t = dict.lookup(PDFName.of("T"));
+    if (!(t instanceof PDFString || t instanceof PDFHexString)) continue;
+    const name = t.decodeText();
+    let unique = name;
+    for (let n = 2; taken.has(unique); n++) unique = `${name} (${n})`;
+    taken.add(unique);
+    if (unique !== name) dict.set(PDFName.of("T"), PDFHexString.fromText(unique));
+  }
   const acro = ctx.obj({ Fields: roots });
   const src = sources.find(hasForm);
   const srcAcro = src?.catalog.lookup(PDFName.of("AcroForm"));

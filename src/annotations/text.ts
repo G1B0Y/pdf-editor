@@ -24,26 +24,34 @@ export function wrapText(text: string, maxWidth: number | null, measure: (s: str
       lines.push(para);
       continue;
     }
-    const words = para.split(/(\s+)/);
     let line = "";
-    for (const token of words) {
+    let wrapped = false;
+    const push = () => {
+      lines.push(line.trimEnd());
+      line = "";
+      wrapped = true;
+    };
+    for (const token of para.split(/(\s+)/)) {
       if (!token) continue;
-      const attempt = line + token;
-      if (measure(attempt.trimEnd()) <= maxWidth || !line.trim()) {
-        if (measure(attempt.trimEnd()) > maxWidth && !/\s/.test(token)) {
-          // A single word wider than the box: split it by letters.
-          let chunk = line;
-          for (const ch of token) {
-            if (measure(chunk + ch) > maxWidth && chunk) {
-              lines.push(chunk);
-              chunk = ch;
-            } else chunk += ch;
-          }
-          line = chunk;
-        } else line = attempt;
-      } else {
-        lines.push(line.trimEnd());
-        line = /\s/.test(token) ? "" : token;
+      if (/^\s+$/.test(token)) {
+        // Spaces where a line wrapped are dropped; an indent at the start of a paragraph stays.
+        if (line || !wrapped) line += token;
+        continue;
+      }
+      if (measure((line + token).trimEnd()) <= maxWidth) {
+        line += token;
+        continue;
+      }
+      if (line.trim()) push();
+      else line = "";
+      if (measure(token) <= maxWidth) {
+        line = token;
+        continue;
+      }
+      // A single word wider than the box: split it by letters.
+      for (const ch of token) {
+        if (line && measure(line + ch) > maxWidth) push();
+        line += ch;
       }
     }
     lines.push(line.trimEnd());
