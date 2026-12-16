@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import type { Action } from "../store";
+import type { Action, SourceDoc } from "../store";
 import { uid } from "../store";
+import { makeReplacement, pageTargets, type Target } from "../textedit/replace";
 import type { Ann, Box, TextAnn, Tool, ToolProps } from "./types";
 import { LINE_HEIGHT } from "./types";
-import { arrowHead, bbox, clampBox, fitTo, resizeBox, simplify, smoothPath, toPageSpace, translate, type Handle } from "./geometry";
+import { arrowHead, bbox, clampBox, coverBox, union, fitTo, resizeBox, simplify, smoothPath, toPageSpace, translate, type Handle } from "./geometry";
 import { cssFont, layoutText, screenMeasure } from "./text";
 
 export type LayerControl = {
@@ -13,6 +14,8 @@ export type LayerControl = {
   dispatch: (a: Action) => void;
   /** Called after a shape is placed, to go back to the selection tool. */
   onPlaced: () => void;
+  /** Families of the fonts installed on this computer, if the user shared them. */
+  localFonts: string[];
 };
 
 type Props = {
@@ -27,6 +30,8 @@ type Props = {
   anns: Ann[];
   fontsReady: boolean;
   control?: LayerControl;
+  /** Where the page comes from, to read its own text. */
+  source?: { doc: SourceDoc; index: number };
 };
 
 type Drag =
@@ -37,12 +42,37 @@ type Drag =
 
 type Editing = { ann: TextAnn; isNew: boolean };
 
-export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsReady, control }: Props) {
+export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsReady, control, source }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const tool = control?.tool ?? "select";
+  const scope = control?.props.scope ?? "paragraph";
+  const editText = tool === "edittext" && !!control && !!source;
+
+  // The page's own lines, read once the edit-text tool is in use.
+  const [targets, setTargets] = useState<Target[] | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    if (!editText || !source) return;
+    let live = true;
+    pageTargets(source.doc, source.index, scope).then(
+      (t) => live && setTargets(t),
+      () => live && setTargets([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [editText, source?.doc, source?.index, scope]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Text boxes that stand in for the page's own text, including the one being typed.
+  const replacing = useMemo(() => {
+    const list = anns.filter((a): a is TextAnn => a.kind === "text" && !!a.replace);
+    if (editing?.ann.replace && !list.some((a) => a.id === editing.ann.id)) list.push(editing.ann);
+    return list.map((a) => (editing && a.id === editing.ann.id ? editing.ann : drag && drag.ann.id === a.id ? (drag.ann as TextAnn) : a));
+  }, [anns, editing, drag]);
+  const replacedLines = useMemo(() => new Set(replacing.flatMap((a) => a.replace!.lines.map((l) => l.id))), [replacing]);
 
   // Show the annotation being dragged in its new place, the rest as stored.
   const shown = useMemo(() => {
@@ -63,8 +93,13 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
 
   const boxOf = (a: Ann) => {
     const t = textLayout.get(a.id);
-    return bbox(a, t ? { w: t.width, h: t.height } : undefined);
+    const b = bbox(a, t ? { w: t.width, h: t.height } : undefined);
+    // Text taken out and left empty: the box is where the old text was.
+    if (a.kind === "text" && a.replace && !a.text.trim()) return union(a.replace.lines.map(coverBox));
+    return b;
   };
+  /** Where a click picks the annotation: its box, and for replacements also the old text's place. */
+  const hitOf = (a: Ann) => (a.kind === "text" && a.replace ? union([boxOf(a), ...a.replace.lines.map(coverBox)]) : boxOf(a));
 
   // Focus the text box as soon as it exists, so no keystroke is lost to the tool shortcuts.
   useLayoutEffect(() => {
@@ -94,13 +129,21 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     const { ann, isNew } = editing;
     const text = ann.text.replace(/\s+$/, "");
     setEditing(null);
+    if (isNew && ann.replace) {
+      // Unchanged text needs no replacement; empty text takes the old one out.
+      if (text !== ann.replace.original) {
+        control.dispatch({ type: "addAnn", ann: { ...ann, text } });
+        control.dispatch({ type: "selectAnn", id: null });
+      }
+      return;
+    }
     if (isNew) {
       if (text.trim()) control.dispatch({ type: "addAnn", ann: { ...ann, text } });
       control.onPlaced();
       return;
     }
     const before = anns.find((a) => a.id === ann.id);
-    if (!text.trim()) control.dispatch({ type: "removeAnn", id: ann.id });
+    if (!text.trim() && !ann.replace) control.dispatch({ type: "removeAnn", id: ann.id });
     else if (before && JSON.stringify(before) !== JSON.stringify({ ...ann, text }))
       control.dispatch({ type: "updateAnn", ann: { ...ann, text } });
   }
@@ -115,6 +158,25 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     const target = e.target as HTMLElement;
     const handle = target.dataset.handle as Handle | "p1" | "p2" | undefined;
     const hitId = target.closest<HTMLElement>("[data-ann]")?.dataset.ann;
+
+    if (tool === "edittext" && !handle) {
+      e.preventDefault();
+      const existing = hitId ? anns.find((a) => a.id === hitId) : null;
+      if (existing?.kind === "text") {
+        control.dispatch({ type: "selectAnn", id: existing.id });
+        setEditing({ ann: existing, isNew: false });
+        return;
+      }
+      const tid = target.closest<HTMLElement>("[data-target]")?.dataset.target;
+      const t = tid && targets?.find((x) => x.id === tid);
+      control.dispatch({ type: "selectAnn", id: null });
+      if (!t || !source || opening) return;
+      setOpening(t.id);
+      makeReplacement(source.doc, source.index, source.doc.sizes[source.index].rotate, pageId, t, control.localFonts)
+        .then((ann) => setEditing({ ann, isNew: true }))
+        .finally(() => setOpening(null));
+      return;
+    }
 
     if (tool === "select" || handle) {
       const id = hitId ?? (handle ? control.selectedId : null);
@@ -273,6 +335,17 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
 
   return (
     <>
+    {/* Patches over the page's own text where a replacement stands in for it. */}
+    {replacing.length > 0 && (
+      <div className="ann-overlay ann-covers" style={{ width: W, height: H, transform }} aria-hidden="true">
+        {replacing.flatMap((a) =>
+          a.replace!.lines.map((l) => {
+            const b = coverBox(l);
+            return <div key={a.id + l.id} className="ann-cover" style={{ left: b.x, top: b.y, width: b.w, height: b.h, background: a.replace!.bg }} />;
+          }),
+        )}
+      </div>
+    )}
     {/* Highlights sit in their own layer, blended with the page itself (a transformed parent would isolate them). */}
     {highlights.length > 0 && (
       <div className="ann-overlay ann-marker" style={{ width: W, height: H, transform }} aria-hidden="true">
@@ -371,10 +444,30 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         })}
       </svg>
 
-      {interactive && tool === "select" && (
+      {editText && targets && (
+        <div className="ann-targets" data-scope={scope}>
+          {targets
+            .filter((t) => !t.lines.some((l) => replacedLines.has(l.id)))
+            .map((t) => {
+              const b = union(t.lines.map(coverBox));
+              return (
+                <div
+                  key={t.id}
+                  data-target={t.id}
+                  data-opening={opening === t.id}
+                  className="ann-target"
+                  title={t.text}
+                  style={{ left: b.x, top: b.y, width: b.w, height: b.h, borderWidth: hairline }}
+                />
+              );
+            })}
+        </div>
+      )}
+
+      {interactive && (tool === "select" || editText) && (
         <div className="ann-hits">
-          {shown.map((a) => {
-            const b = boxOf(a);
+          {(editText ? shown.filter((a) => a.kind === "text" && a.replace) : shown).map((a) => {
+            const b = hitOf(a);
             const pad = 4 / scale;
             return (
               <div
@@ -462,6 +555,7 @@ function TextEditor({
       ref={refEl}
       autoFocus
       className="ann-editor"
+      data-replace={!!ann.replace}
       value={ann.text}
       aria-label="Texto"
       spellCheck
@@ -481,7 +575,7 @@ function TextEditor({
         width,
         height: layout.height,
         font: cssFont(ann),
-        lineHeight: LINE_HEIGHT,
+        lineHeight: ann.leading ?? LINE_HEIGHT,
         color: ann.color,
         outlineWidth: line,
         outlineOffset: 2 * line,

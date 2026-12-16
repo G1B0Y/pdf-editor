@@ -22,6 +22,21 @@ export type TextAnn = Base & {
   bold: boolean;
   italic: boolean;
   color: string;
+  /** Line height as a multiple of the size; LINE_HEIGHT when absent. */
+  leading?: number;
+  /** Set when this text stands in for text of the original page. */
+  replace?: Replace;
+};
+
+/** A line of the original page, in page space: where its baseline runs and how big its type is. */
+export type SourceLine = { id: string; x0: number; x1: number; y: number; size: number };
+
+export type Replace = {
+  lines: SourceLine[];
+  /** The colour behind the original text, to cover what cannot be taken out of the page. */
+  bg: string;
+  /** The original text, to tell whether anything changed. */
+  original: string;
 };
 
 export type ShapeAnn = Base & Box & {
@@ -60,7 +75,7 @@ export type ImageAnn = Base & Box & {
 export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn;
 export type AnnKind = Ann["kind"];
 
-export type Tool = "select" | "text" | "highlight" | "ink" | "rect" | "ellipse" | "arrow" | "image" | "signature";
+export type Tool = "select" | "edittext" | "text" | "highlight" | "ink" | "rect" | "ellipse" | "arrow" | "image" | "signature";
 
 export type ToolProps = {
   color: string;
@@ -71,6 +86,8 @@ export type ToolProps = {
   bold: boolean;
   italic: boolean;
   fill: boolean;
+  /** What a click picks when editing the page's own text. */
+  scope: "line" | "paragraph";
 };
 
 export const DEFAULT_PROPS: ToolProps = {
@@ -82,6 +99,7 @@ export const DEFAULT_PROPS: ToolProps = {
   bold: false,
   italic: false,
   fill: false,
+  scope: "paragraph",
 };
 
 export const INK_COLORS = [
@@ -118,6 +136,7 @@ export const LINE_HEIGHT = 1.2;
 
 export const TOOL_KEYS: Record<string, Tool> = {
   v: "select",
+  e: "edittext",
   t: "text",
   h: "highlight",
   d: "ink",

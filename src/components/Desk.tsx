@@ -118,6 +118,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   anns={annsByPage.get(p.id) ?? EMPTY}
                   fontsReady={fontsReady}
                   control={control}
+                  source={{ doc, index: p.index }}
                 />
               </div>
               <figcaption className="page-num">

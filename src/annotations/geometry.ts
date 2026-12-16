@@ -1,4 +1,17 @@
-import type { Ann, Box } from "./types";
+import type { Ann, Box, SourceLine } from "./types";
+
+/** The patch that hides one original line on screen (and in the PDF, where its text cannot be taken out). */
+export function coverBox(l: SourceLine): Box {
+  return { x: l.x0 - l.size * 0.08, y: l.y - l.size * 0.98, w: l.x1 - l.x0 + l.size * 0.16, h: l.size * 1.3 };
+}
+
+export function union(boxes: Box[]): Box {
+  const x0 = Math.min(...boxes.map((b) => b.x));
+  const y0 = Math.min(...boxes.map((b) => b.y));
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w));
+  const y1 = Math.max(...boxes.map((b) => b.y + b.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
 
 export function bbox(a: Ann, textSize?: { w: number; h: number }): Box {
   switch (a.kind) {

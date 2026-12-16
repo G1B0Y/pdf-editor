@@ -1340,6 +1340,78 @@ kbd {
   outline-color: var(--cyan);
 }
 
+/* A replacement sits on its own patch of background: no white veil over coloured boxes. */
+.ann-editor[data-replace="true"] {
+  background: transparent;
+}
+
+.ann-cover {
+  position: absolute;
+}
+
+/* ---------- Editing the page's own text ---------- */
+
+/* Every line or paragraph that can be changed shows faintly; the one under the pointer firms up. */
+.ann-targets {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: targets-in var(--motion-300) var(--ease-out);
+}
+
+.ann-target {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 1.5px;
+  background: rgb(11 122 150 / 0.07);
+  pointer-events: auto;
+  cursor: text;
+  transition:
+    background-color var(--motion-100) var(--ease-out),
+    border-color var(--motion-100) var(--ease-out);
+}
+
+.ann-target:hover {
+  border-color: var(--cyan);
+  background: rgb(11 122 150 / 0.12);
+}
+
+.ann-target[data-opening="true"] {
+  border-color: var(--cyan);
+  animation: target-wait 900ms var(--ease-out) infinite alternate;
+}
+
+@keyframes targets-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes target-wait {
+  to {
+    background: rgb(11 122 150 / 0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ann-targets,
+  .ann-target[data-opening="true"] {
+    animation: none;
+  }
+}
+
+.desk[data-tool="edittext"] .ann-overlay .ann-hit {
+  cursor: text;
+}
+
+.pb-hint {
+  padding: 0 8px 0 6px;
+  color: var(--graphite);
+  font-size: var(--t-13);
+  white-space: nowrap;
+}
+
 /* Cursor says what a press on the page will do. */
 .desk[data-tool="text"] .ann-overlay {
   cursor: text;

@@ -18,7 +18,7 @@ En la vista **Leer**, la paleta de la izquierda tiene:
 | Herramienta | Tecla | Qué hace |
 |---|---|---|
 | Seleccionar | `V` | Mueve, cambia de tamaño, duplica (`Ctrl D`) y borra (`Supr`) anotaciones |
-| Texto | `T` | Clic para escribir; arrastra para fijar el ancho. Doble clic o `Enter` lo edita |
+| Texto nuevo | `T` | Clic para escribir; arrastra para fijar el ancho. Doble clic o `Enter` lo edita |
 | Resaltar | `H` | Marcador translúcido: el texto de abajo sigue viéndose |
 | Dibujar | `D` | Trazo a mano alzada |
 | Rectángulo / Elipse | `U` / `O` | Con contorno o relleno (un rectángulo blanco sirve para tapar) |
@@ -33,9 +33,19 @@ Todo lo que ves se dibuja igual en el PDF descargado, también en páginas que y
 - **Incluidas:** Liberation Sans, Serif y Mono (licencia OFL). Tienen las mismas medidas que Arial, Times New Roman y Courier New, y admiten tildes, ñ y signos de apertura.
 - **De tu equipo:** en Chrome y Edge, elige "Usar las fuentes de mi equipo…" en la lista de fuentes y da permiso. Pliego usa tus fuentes instaladas (Arial, Calibri…) y las incrusta en el PDF al descargar; los archivos de fuente no salen de tu computadora.
 
+## Fase 3: editar el texto del PDF
+
+Con **Editar texto del PDF** (`E`) cada línea o párrafo de la página se marca suavemente. Pulsa uno para cambiarlo:
+
+- El texto aparece listo para escribir, en su mismo lugar, con el tamaño y el color originales y la fuente más parecida (la misma, si la tienes instalada y diste permiso a las fuentes de tu equipo).
+- Arriba eliges si un clic toma una **Línea** o un **Párrafo** entero; un párrafo se vuelve a acomodar a su ancho mientras escribes.
+- Si borras todo el texto, el original desaparece. Para volver al original, selecciona el cambio y pulsa **Volver al texto original** (o `Supr`).
+- Al descargar, el texto viejo se quita de verdad del PDF (no solo se tapa): no aparece al copiar ni al buscar. Si alguna línea no se puede quitar limpiamente (por ejemplo, texto dentro de un formulario o comparte instrucción con otro texto), se cubre con el color de fondo.
+
+Límites: una línea con partes en negrita y partes normales queda con un solo estilo; el texto escaneado (imagen) necesita OCR, que llegará en una fase posterior.
+
 ## Próximas fases
 
-3. Edición del texto original del PDF.
 4. Formularios.
 5. App instalable (PWA) y OCR para PDF escaneados.
 

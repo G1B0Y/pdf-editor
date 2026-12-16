@@ -52,9 +52,9 @@ export function wrapText(text: string, maxWidth: number | null, measure: (s: str
 }
 
 /** Where each line's baseline sits, measured from the top of the box. */
-export function baselines(a: Pick<TextAnn, "font" | "size">, count: number) {
+export function baselines(a: Pick<TextAnn, "font" | "size" | "leading">, count: number) {
   const f = fontMeta(a.font);
-  const lh = a.size * LINE_HEIGHT;
+  const lh = a.size * (a.leading ?? LINE_HEIGHT);
   const first = (lh - (f.ascent + f.descent) * a.size) / 2 + f.ascent * a.size;
   return Array.from({ length: count }, (_, i) => first + i * lh);
 }
@@ -62,5 +62,5 @@ export function baselines(a: Pick<TextAnn, "font" | "size">, count: number) {
 export function layoutText(a: TextAnn, measure: (s: string) => number) {
   const lines = wrapText(a.text, a.w, measure);
   const width = a.w ?? Math.max(a.size * 0.5, ...lines.map(measure));
-  return { lines, width, height: lines.length * a.size * LINE_HEIGHT, baselines: baselines(a, lines.length) };
+  return { lines, width, height: lines.length * a.size * (a.leading ?? LINE_HEIGHT), baselines: baselines(a, lines.length) };
 }

@@ -13,9 +13,10 @@ import {
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
-import type { Ann, TextAnn } from "../annotations/types";
+import type { Ann, Box, TextAnn } from "../annotations/types";
+import { eraseText } from "../textedit/pdfPage";
 import { displaySize } from "./pdf";
-import { arrowHead, smoothPath } from "../annotations/geometry";
+import { arrowHead, coverBox, smoothPath } from "../annotations/geometry";
 import { fontBytes } from "../annotations/fonts";
 import { baselines, wrapText } from "../annotations/text";
 
@@ -72,7 +73,8 @@ export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>
 
     const list = byPage.get(ref.id);
     if (list?.length) {
-      await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage });
+      const covers = takeOutReplaced(copy, list, size.rotate);
+      await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage }, covers);
     }
   }
 
@@ -81,6 +83,24 @@ export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>
   out.setProducer("Pliego");
   out.setCreator("Pliego");
   return { bytes: await out.save(), fontFallback };
+}
+
+type Cover = Box & { color: string };
+
+/**
+ * Takes the page's own text out where replacements stand in for it. Lines whose text cannot be
+ * taken out cleanly (drawn inside a form, or sharing an operator with other text) are covered instead.
+ */
+function takeOutReplaced(page: PDFPage, anns: Ann[], rotate: number): Cover[] {
+  const lines = anns.flatMap((a) => (a.kind === "text" && a.replace ? a.replace.lines.map((l) => ({ l, bg: a.replace!.bg })) : []));
+  if (!lines.length) return [];
+  let found: boolean[];
+  try {
+    found = eraseText(page, rotate, lines.map(({ l }) => l));
+  } catch {
+    found = lines.map(() => false);
+  }
+  return lines.filter((_, i) => !found[i]).map(({ l, bg }) => ({ ...coverBox(l), color: bg }));
 }
 
 type Loaders = {
@@ -98,7 +118,14 @@ function hex(c: string) {
  * One transformation maps that space, with y pointing up, onto the page's PDF coordinates,
  * so every annotation is drawn with plain coordinates whatever the page's rotation.
  */
-async function drawAnnotations(page: PDFPage, anns: Ann[], rotate: number, size: { width: number; height: number }, load: Loaders) {
+async function drawAnnotations(
+  page: PDFPage,
+  anns: Ann[],
+  rotate: number,
+  size: { width: number; height: number },
+  load: Loaders,
+  covers: Cover[] = [],
+) {
   const box = page.getCropBox();
   const x0 = box.x;
   const y0 = box.y;
@@ -114,6 +141,8 @@ async function drawAnnotations(page: PDFPage, anns: Ann[], rotate: number, size:
   const Y = (y: number) => H - y;
 
   page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m[((rotate % 360) + 360) % 360]));
+
+  for (const c of covers) page.drawRectangle({ x: c.x, y: Y(c.y + c.h), width: c.w, height: c.h, color: hex(c.color) });
 
   // Highlights first, under everything else, as on screen.
   const ordered = [...anns.filter((a) => a.kind === "highlight"), ...anns.filter((a) => a.kind !== "highlight")];

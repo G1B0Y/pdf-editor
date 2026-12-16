@@ -1,8 +1,9 @@
-import { ArrowUpRight, Circle, Highlighter, ImagePlus, MousePointer2, PenLine, Signature, Square, Type } from "lucide-react";
+import { ArrowUpRight, TextCursorInput, Circle, Highlighter, ImagePlus, MousePointer2, PenLine, Signature, Square, Type } from "lucide-react";
 import type { Tool } from "./types";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }> = [
   { tool: "select", label: "Seleccionar", key: "V", Icon: MousePointer2 },
+  { tool: "edittext", label: "Editar texto del PDF", key: "E", Icon: TextCursorInput },
   { tool: "text", label: "Texto", key: "T", Icon: Type },
   { tool: "highlight", label: "Resaltar", key: "H", Icon: Highlighter },
   { tool: "ink", label: "Dibujar", key: "D", Icon: PenLine },
@@ -13,8 +14,8 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }
   { tool: "signature", label: "Firma", key: "F", Icon: Signature },
 ];
 
-/** Groups: pointer / writing / shapes / things you bring in. */
-const GROUP_ENDS = new Set<Tool>(["select", "ink", "arrow"]);
+/** Groups: pointer, the page's own text, writing, shapes, things you bring in. */
+const GROUP_ENDS = new Set<Tool>(["select", "edittext", "ink", "arrow"]);
 
 export function ToolPalette({ tool, onTool }: { tool: Tool; onTool: (t: Tool) => void }) {
   return (

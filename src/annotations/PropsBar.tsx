@@ -1,15 +1,17 @@
-import { Bold, Copy, Italic, Trash2 } from "lucide-react";
+import { Bold, Copy, Italic, RotateCcw, Trash2 } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { canUseLocalFonts, fontLabel, localId } from "./fonts";
 import { FONT_SIZES, INK_COLORS, MARKER_COLORS, WIDTHS, type AnnKind, type ToolProps } from "./types";
 
-type Ctx = AnnKind | "signature" | null;
+type Ctx = AnnKind | "signature" | "edittext" | null;
 
 type Props = {
   /** What the bar edits: the selected annotation's kind, or the tool about to draw. */
   ctx: Ctx;
   values: ToolProps;
   selected: boolean;
+  /** The selection stands in for text of the page: deleting it brings the original back. */
+  replacing?: boolean;
   localFonts: string[];
   onChange: (patch: Partial<ToolProps>) => void;
   onRequestLocalFonts: () => void;
@@ -19,7 +21,7 @@ type Props = {
 
 const LOAD_LOCAL = "__load_local__";
 
-export function PropsBar({ ctx, values, selected, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate }: Props) {
+export function PropsBar({ ctx, values, selected, replacing, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate }: Props) {
   const { mounted, state } = usePresence(!!ctx);
   if (!mounted || !ctx) return null;
 
@@ -29,6 +31,22 @@ export function PropsBar({ ctx, values, selected, localFonts, onChange, onReques
   const hasColor = ctx !== "image" && ctx !== "signature";
   const colors = isMarker ? MARKER_COLORS : INK_COLORS;
   const color = isMarker ? values.marker : values.color;
+
+  if (ctx === "edittext") {
+    return (
+      <div className="propsbar" data-state={state} role="toolbar" aria-label="Propiedades">
+        <div className="segmented-sm" role="radiogroup" aria-label="Qué se edita con un clic">
+          <button type="button" role="radio" aria-checked={values.scope === "line"} onClick={() => onChange({ scope: "line" })}>
+            Línea
+          </button>
+          <button type="button" role="radio" aria-checked={values.scope === "paragraph"} onClick={() => onChange({ scope: "paragraph" })}>
+            Párrafo
+          </button>
+        </div>
+        <span className="pb-hint">Pulsa un texto de la página para cambiarlo.</span>
+      </div>
+    );
+  }
 
   return (
     <div className="propsbar" data-state={state} role="toolbar" aria-label="Propiedades">
@@ -142,12 +160,20 @@ export function PropsBar({ ctx, values, selected, localFonts, onChange, onReques
       {selected && (
         <>
           {(hasColor || hasWidth) && <span className="pb-sep" aria-hidden="true" />}
-          <button type="button" className="pb-toggle" aria-label="Duplicar" title="Duplicar" onClick={onDuplicate}>
-            <Copy size={16} aria-hidden="true" />
-          </button>
-          <button type="button" className="pb-toggle pb-danger" aria-label="Eliminar" title="Eliminar" onClick={onDelete}>
-            <Trash2 size={16} aria-hidden="true" />
-          </button>
+          {!replacing && (
+            <button type="button" className="pb-toggle" aria-label="Duplicar" title="Duplicar" onClick={onDuplicate}>
+              <Copy size={16} aria-hidden="true" />
+            </button>
+          )}
+          {replacing ? (
+            <button type="button" className="pb-toggle" aria-label="Volver al texto original" title="Volver al texto original" onClick={onDelete}>
+              <RotateCcw size={16} aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className="pb-toggle pb-danger" aria-label="Eliminar" title="Eliminar" onClick={onDelete}>
+              <Trash2 size={16} aria-hidden="true" />
+            </button>
+          )}
         </>
       )}
     </div>

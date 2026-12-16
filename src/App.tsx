@@ -316,7 +316,13 @@ export default function App() {
   );
 
   /** The properties shown: those of the selected annotation, or of the tool about to draw. */
-  const propsCtx: AnnKind | null = selectedAnn ? selectedAnn.kind : view === "read" ? (DRAW_TOOLS[tool] ?? null) : null;
+  const propsCtx: AnnKind | "edittext" | null = selectedAnn
+    ? selectedAnn.kind
+    : view === "read"
+      ? tool === "edittext"
+        ? "edittext"
+        : (DRAW_TOOLS[tool] ?? null)
+      : null;
   const propsValues = useMemo<ToolProps>(() => {
     const a = selectedAnn;
     if (!a) return toolProps;
@@ -382,7 +388,10 @@ export default function App() {
 
   const duplicateAnn = useCallback(() => {
     if (!selectedAnn) return;
-    dispatch({ type: "addAnn", ann: { ...translate(selectedAnn, 12, 12), id: uid("a") } });
+    const copy = { ...translate(selectedAnn, 12, 12), id: uid("a") } as Ann;
+    // A copy of a replacement is plain text: the original text is taken out only once.
+    if (copy.kind === "text") delete copy.replace;
+    dispatch({ type: "addAnn", ann: copy });
   }, [selectedAnn]);
 
   const control = useMemo<LayerControl>(
@@ -392,8 +401,9 @@ export default function App() {
       selectedId: state.annSel,
       dispatch,
       onPlaced: () => setTool("select"),
+      localFonts,
     }),
-    [tool, toolProps, state.annSel],
+    [tool, toolProps, state.annSel, localFonts],
   );
 
   const targetIds = useCallback(() => (selected.length ? selected : current ? [current] : []), [selected, current]);
@@ -687,6 +697,7 @@ export default function App() {
               ctx={propsCtx}
               values={propsValues}
               selected={!!selectedAnn}
+              replacing={selectedAnn?.kind === "text" && !!selectedAnn.replace}
               localFonts={localFonts}
               onChange={changeProps}
               onRequestLocalFonts={askLocalFonts}
