@@ -1,0 +1,112 @@
+import { Download, FilePlus2, Keyboard, LayoutGrid, Minus, Plus, Redo2, Rows3, Undo2, X } from "lucide-react";
+import { IconButton } from "./IconButton";
+import { Wordmark } from "./Welcome";
+import { modKey } from "../lib/presence";
+import { pagesLabel } from "../lib/format";
+
+export type View = "read" | "organize";
+
+type Props = {
+  name: string;
+  pageCount: number;
+  dirty: boolean;
+  view: View;
+  zoomLabel: string;
+  canUndo: boolean;
+  canRedo: boolean;
+  saving: boolean;
+  onView: (v: View) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onZoom: (dir: 1 | -1) => void;
+  onZoomFit: () => void;
+  onAdd: () => void;
+  onDownload: () => void;
+  onClose: () => void;
+  onShortcuts: () => void;
+};
+
+export function TopBar(p: Props) {
+  return (
+    <header className="topbar">
+      <div className="topbar-start">
+        <Wordmark />
+        <span className="topbar-rule" aria-hidden="true" />
+        <div className="docmeta">
+          <span className="docname" title={p.name}>
+            {p.name}
+          </span>
+          <span className="docstate">
+            {pagesLabel(p.pageCount)}, {p.dirty ? "con cambios sin descargar" : "sin cambios"}
+          </span>
+        </div>
+      </div>
+
+      <div className="topbar-mid">
+        <div className="segmented" role="radiogroup" aria-label="Vista">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={p.view === "read"}
+            onClick={() => p.onView("read")}
+          >
+            <Rows3 size={16} aria-hidden="true" />
+            Leer
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={p.view === "organize"}
+            onClick={() => p.onView("organize")}
+          >
+            <LayoutGrid size={16} aria-hidden="true" />
+            Ordenar
+          </button>
+        </div>
+      </div>
+
+      <div className="topbar-end">
+        <div className="group">
+          <IconButton label="Deshacer" shortcut={[modKey, "Z"]} onClick={p.onUndo} disabled={!p.canUndo}>
+            <Undo2 size={18} aria-hidden="true" />
+          </IconButton>
+          <IconButton label="Rehacer" shortcut={[modKey, "Shift", "Z"]} onClick={p.onRedo} disabled={!p.canRedo}>
+            <Redo2 size={18} aria-hidden="true" />
+          </IconButton>
+        </div>
+
+        {p.view === "read" && (
+          <div className="group zoom">
+            <IconButton label="Alejar" shortcut={[modKey, "−"]} onClick={() => p.onZoom(-1)}>
+              <Minus size={18} aria-hidden="true" />
+            </IconButton>
+            <button type="button" className="zoom-value" onClick={p.onZoomFit} aria-label={`Zoom ${p.zoomLabel}. Ajustar al ancho`}>
+              {p.zoomLabel}
+            </button>
+            <IconButton label="Acercar" shortcut={[modKey, "+"]} onClick={() => p.onZoom(1)}>
+              <Plus size={18} aria-hidden="true" />
+            </IconButton>
+          </div>
+        )}
+
+        <div className="group">
+          <IconButton label="Atajos de teclado" shortcut={["?"]} onClick={p.onShortcuts} className="hide-sm">
+            <Keyboard size={18} aria-hidden="true" />
+          </IconButton>
+          <IconButton label="Cerrar documento" onClick={p.onClose}>
+            <X size={18} aria-hidden="true" />
+          </IconButton>
+        </div>
+
+        <button type="button" className="btn btn-quiet" onClick={p.onAdd}>
+          <FilePlus2 size={16} aria-hidden="true" />
+          <span className="hide-sm">Añadir PDF</span>
+        </button>
+        <button type="button" className="btn btn-primary" onClick={p.onDownload} disabled={p.saving || p.pageCount === 0}>
+          <Download size={16} aria-hidden="true" />
+          <span className="hide-sm">{p.saving ? "Preparando…" : "Descargar PDF"}</span>
+        </button>
+      </div>
+    </header>
+  );
+}

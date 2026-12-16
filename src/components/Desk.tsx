@@ -1,0 +1,114 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import type { PageRef, SourceDoc } from "../store";
+import { displaySize } from "../lib/pdf";
+import { PageCanvas } from "./PageCanvas";
+import { prefersReducedMotion } from "../lib/presence";
+
+type Props = {
+  pages: PageRef[];
+  docs: Record<string, SourceDoc>;
+  /** CSS pixels per PDF point. */
+  scale: number;
+  selected: string[];
+  dealKey: number;
+  onCurrent: (id: string) => void;
+  onWidth: (w: number) => void;
+  onZoomStep: (dir: 1 | -1) => void;
+};
+
+export type DeskHandle = { scrollTo: (id: string) => void };
+
+export const Desk = forwardRef<DeskHandle, Props>(function Desk(
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep },
+  ref,
+) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const ratios = useRef(new Map<string, number>());
+
+  useImperativeHandle(ref, () => ({
+    scrollTo(id) {
+      const el = scroller.current?.querySelector<HTMLElement>(`[data-page="${id}"]`);
+      el?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    },
+  }));
+
+  // Report the desk width, for "fit to width" zoom.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => onWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [onWidth]);
+
+  // The page taking the most room on screen is the current one.
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) ratios.current.set((e.target as HTMLElement).dataset.page!, e.intersectionRatio);
+        let best: string | null = null;
+        let max = 0;
+        for (const [id, r] of ratios.current) if (r > max) [best, max] = [id, r];
+        if (best) onCurrent(best);
+      },
+      { root, threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
+    );
+    root.querySelectorAll("[data-page]").forEach((el) => io.observe(el));
+    return () => {
+      io.disconnect();
+      ratios.current.clear();
+    };
+  }, [pages, onCurrent]);
+
+  // Ctrl + wheel (and trackpad pinch) zooms the desk, not the whole interface.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let acc = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      acc += e.deltaY;
+      if (Math.abs(acc) > 40) {
+        onZoomStep(acc < 0 ? 1 : -1);
+        acc = 0;
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [onZoomStep]);
+
+  const sel = new Set(selected);
+
+  return (
+    <div className="desk desk-read" ref={scroller} tabIndex={-1} aria-label="Vista de lectura">
+      <div className="desk-column" key={dealKey}>
+        {pages.map((p, i) => {
+          const doc = docs[p.docId];
+          const size = displaySize(doc.sizes[p.index], p.rotation);
+          const w = Math.round(size.width * scale);
+          const h = Math.round(size.height * scale);
+          return (
+            <figure
+              key={p.id}
+              className="sheet-page"
+              data-page={p.id}
+              data-selected={sel.has(p.id)}
+              data-deal={i < 4}
+              style={{ "--i": i } as React.CSSProperties}
+            >
+              <div className="paper paper-page" style={{ width: w, height: h }}>
+                <PageCanvas doc={doc} index={p.index} width={w} rotation={p.rotation} />
+              </div>
+              <figcaption className="page-num">
+                {i + 1} <span className="of">de {pages.length}</span>
+              </figcaption>
+            </figure>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
