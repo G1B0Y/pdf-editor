@@ -181,7 +181,17 @@ export function ShortcutsDialog({ open, onClose, mod }: { open: boolean; onClose
     ["Mover la página", [["Alt", "↑"], ["Alt", "↓"]]],
     ["Eliminar la selección", [["Supr"]]],
     ["Acercar y alejar", [[mod, "+"], [mod, "−"]]],
-    ["Cambiar entre Leer y Ordenar", [["V"]]],
+    ["Cambiar entre Leer y Ordenar", [["G"]]],
+    ["Seleccionar y mover", [["V"]]],
+    ["Texto", [["T"]]],
+    ["Resaltar", [["H"]]],
+    ["Dibujar", [["D"]]],
+    ["Rectángulo y elipse", [["U"], ["O"]]],
+    ["Flecha", [["A"]]],
+    ["Imagen y firma", [["I"], ["F"]]],
+    ["Mover una anotación", [["↑"], ["Shift", "↑"]]],
+    ["Duplicar una anotación", [[mod, "D"]]],
+    ["Editar un texto", [["Enter"], ["doble clic"]]],
     ["Quitar la selección", [["Esc"]]],
   ];
   return (

@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PDFDocument } from "pdf-lib";
 import type { PageSize } from "./lib/pdf";
+import type { Ann } from "./annotations/types";
 
 export type SourceDoc = {
   id: string;
@@ -20,28 +21,37 @@ export type PageRef = {
   rotation: number;
 };
 
+/** Everything undo and redo step through. */
+export type Snapshot = { pages: PageRef[]; anns: Ann[] };
+
 export type State = {
   docs: Record<string, SourceDoc>;
   pages: PageRef[];
-  past: PageRef[][];
-  future: PageRef[][];
+  /** Annotations of every page, in drawing order. Those of removed pages stay, so undo brings them back. */
+  anns: Ann[];
+  past: Snapshot[];
+  future: Snapshot[];
   selected: string[];
   anchor: string | null;
-  /** The page list as it was when the file opened or was last downloaded. */
-  saved: PageRef[];
+  /** The selected annotation, if any. */
+  annSel: string | null;
+  /** What was there when the file opened or was last downloaded. */
+  saved: Snapshot;
 };
 
-/** Changes exist if the pages differ from the saved list; undoing back to it clears them. */
-export const isDirty = (s: State) => s.pages !== s.saved;
+/** Changes exist if pages or annotations differ from the saved ones; undoing back to them clears it. */
+export const isDirty = (s: State) => s.pages !== s.saved.pages || s.anns !== s.saved.anns;
 
 export const initialState: State = {
   docs: {},
   pages: [],
+  anns: [],
   past: [],
   future: [],
   selected: [],
   anchor: null,
-  saved: [],
+  annSel: null,
+  saved: { pages: [], anns: [] },
 };
 
 export type Action =
@@ -56,18 +66,24 @@ export type Action =
   | { type: "selectAll" }
   | { type: "clearSelection" }
   | { type: "saved" }
+  | { type: "addAnn"; ann: Ann }
+  | { type: "updateAnn"; ann: Ann }
+  | { type: "removeAnn"; id: string }
+  | { type: "selectAnn"; id: string | null }
   | { type: "close" };
 
 const HISTORY_LIMIT = 100;
 let seq = 0;
 export const uid = (p: string) => `${p}${(++seq).toString(36)}${Date.now().toString(36).slice(-4)}`;
 
+const snap = (s: State): Snapshot => ({ pages: s.pages, anns: s.anns });
+
 function commit(state: State, pages: PageRef[], extra: Partial<State> = {}): State {
   return {
     ...state,
     ...extra,
     pages,
-    past: [...state.past, state.pages].slice(-HISTORY_LIMIT),
+    past: [...state.past, snap(state)].slice(-HISTORY_LIMIT),
     future: [],
   };
 }
@@ -85,7 +101,7 @@ export function reducer(state: State, action: Action): State {
       const pages = [...state.pages.slice(0, at), ...added, ...state.pages.slice(at)];
       // The very first file is a starting point, not an edit: nothing to undo or download yet.
       if (state.pages.length === 0) {
-        return { ...state, docs, pages, past: [], future: [], saved: pages, selected: [], anchor: null };
+        return { ...state, docs, pages, past: [], future: [], saved: { pages, anns: state.anns }, selected: [], anchor: null };
       }
       return commit({ ...state, docs }, pages, { selected: added.map((p) => p.id), anchor: added[0]?.id ?? null });
     }
@@ -128,30 +144,50 @@ export function reducer(state: State, action: Action): State {
     case "undo": {
       const prev = state.past.at(-1);
       if (!prev) return state;
-      const ids = new Set(prev.map((p) => p.id));
+      const ids = new Set(prev.pages.map((p) => p.id));
       return {
         ...state,
-        pages: prev,
+        ...prev,
         past: state.past.slice(0, -1),
-        future: [state.pages, ...state.future],
+        future: [snap(state), ...state.future],
         selected: state.selected.filter((id) => ids.has(id)),
+        annSel: prev.anns.some((a) => a.id === state.annSel) ? state.annSel : null,
       };
     }
     case "redo": {
-      const nextPages = state.future[0];
-      if (!nextPages) return state;
-      const ids = new Set(nextPages.map((p) => p.id));
+      const next = state.future[0];
+      if (!next) return state;
+      const ids = new Set(next.pages.map((p) => p.id));
       return {
         ...state,
-        pages: nextPages,
-        past: [...state.past, state.pages],
+        ...next,
+        past: [...state.past, snap(state)],
         future: state.future.slice(1),
         selected: state.selected.filter((id) => ids.has(id)),
+        annSel: next.anns.some((a) => a.id === state.annSel) ? state.annSel : null,
       };
     }
+    case "addAnn":
+      return commit(state, state.pages, { anns: [...state.anns, action.ann], annSel: action.ann.id, selected: [] });
+    case "updateAnn": {
+      const i = state.anns.findIndex((a) => a.id === action.ann.id);
+      if (i < 0) return state;
+      const anns = [...state.anns];
+      anns[i] = action.ann;
+      return commit(state, state.pages, { anns });
+    }
+    case "removeAnn": {
+      if (!state.anns.some((a) => a.id === action.id)) return state;
+      return commit(state, state.pages, {
+        anns: state.anns.filter((a) => a.id !== action.id),
+        annSel: state.annSel === action.id ? null : state.annSel,
+      });
+    }
+    case "selectAnn":
+      return state.annSel === action.id ? state : { ...state, annSel: action.id, selected: action.id ? [] : state.selected };
     case "select": {
       const { id, mode } = action;
-      if (mode === "single") return { ...state, selected: [id], anchor: id };
+      if (mode === "single") return { ...state, selected: [id], anchor: id, annSel: null };
       if (mode === "toggle") {
         const has = state.selected.includes(id);
         return {
@@ -170,7 +206,7 @@ export function reducer(state: State, action: Action): State {
     case "clearSelection":
       return state.selected.length ? { ...state, selected: [], anchor: null } : state;
     case "saved":
-      return { ...state, saved: state.pages };
+      return { ...state, saved: snap(state) };
     case "close":
       return initialState;
   }

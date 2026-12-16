@@ -1,10 +1,63 @@
-import { PDFDocument, degrees } from "pdf-lib";
+import {
+  BlendMode,
+  LineCapStyle,
+  PDFDocument,
+  type PDFFont,
+  type PDFImage,
+  type PDFPage,
+  concatTransformationMatrix,
+  degrees,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+} from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
+import type { Ann, TextAnn } from "../annotations/types";
+import { displaySize } from "./pdf";
+import { arrowHead, smoothPath } from "../annotations/geometry";
+import { fontBytes } from "../annotations/fonts";
+import { baselines, wrapText } from "../annotations/text";
 
-/** Builds a new PDF from the pages in their current order and rotation. */
-export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>) {
+export type BuildResult = { bytes: Uint8Array; fontFallback: boolean };
+
+/** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
+export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>, anns: Ann[] = []): Promise<BuildResult> {
   const out = await PDFDocument.create();
+  out.registerFontkit(fontkit);
   const loaded = new Map<string, PDFDocument>();
+  const fonts = new Map<string, PDFFont>();
+  const images = new Map<string, PDFImage>();
+  let fontFallback = false;
+
+  const byPage = new Map<string, Ann[]>();
+  for (const a of anns) {
+    const list = byPage.get(a.pageId) ?? [];
+    list.push(a);
+    byPage.set(a.pageId, list);
+  }
+
+  async function getFont(a: TextAnn) {
+    const key = `${a.font}|${a.bold}|${a.italic}`;
+    let f = fonts.get(key);
+    if (!f) {
+      const { bytes, missing } = await fontBytes(a.font, a.bold, a.italic);
+      if (missing) fontFallback = true;
+      f = await out.embedFont(bytes, { subset: true });
+      fonts.set(key, f);
+    }
+    return f;
+  }
+
+  async function getImage(src: string, mime: string) {
+    let img = images.get(src);
+    if (!img) {
+      const bytes = await (await fetch(src)).arrayBuffer();
+      img = mime === "image/jpeg" ? await out.embedJpg(bytes) : await out.embedPng(bytes);
+      images.set(src, img);
+    }
+    return img;
+  }
 
   for (const ref of pages) {
     let src = loaded.get(ref.docId);
@@ -13,16 +66,129 @@ export async function buildPdf(pages: PageRef[], docs: Record<string, SourceDoc>
       loaded.set(ref.docId, src);
     }
     const [copy] = await out.copyPages(src, [ref.index]);
-    const base = docs[ref.docId].sizes[ref.index].rotate;
-    copy.setRotation(degrees((base + ref.rotation) % 360));
+    const size = docs[ref.docId].sizes[ref.index];
+    copy.setRotation(degrees((size.rotate + ref.rotation) % 360));
     out.addPage(copy);
+
+    const list = byPage.get(ref.id);
+    if (list?.length) {
+      await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage });
+    }
   }
 
   const first = pages[0] && docs[pages[0].docId];
   if (first) out.setTitle(stripExt(first.name));
   out.setProducer("Pliego");
   out.setCreator("Pliego");
-  return out.save();
+  return { bytes: await out.save(), fontFallback };
+}
+
+type Loaders = {
+  getFont: (a: TextAnn) => Promise<PDFFont>;
+  getImage: (src: string, mime: string) => Promise<PDFImage>;
+};
+
+function hex(c: string) {
+  const n = parseInt(c.slice(1), 16);
+  return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
+
+/**
+ * Annotations are stored in page space (the page as seen with its own /Rotate, origin top-left).
+ * One transformation maps that space, with y pointing up, onto the page's PDF coordinates,
+ * so every annotation is drawn with plain coordinates whatever the page's rotation.
+ */
+async function drawAnnotations(page: PDFPage, anns: Ann[], rotate: number, size: { width: number; height: number }, load: Loaders) {
+  const box = page.getCropBox();
+  const x0 = box.x;
+  const y0 = box.y;
+  const x1 = box.x + box.width;
+  const y1 = box.y + box.height;
+  const m: Record<number, [number, number, number, number, number, number]> = {
+    0: [1, 0, 0, 1, x0, y0],
+    90: [0, 1, -1, 0, x1, y0],
+    180: [-1, 0, 0, -1, x1, y1],
+    270: [0, -1, 1, 0, x0, y1],
+  };
+  const H = size.height;
+  const Y = (y: number) => H - y;
+
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m[((rotate % 360) + 360) % 360]));
+
+  // Highlights first, under everything else, as on screen.
+  const ordered = [...anns.filter((a) => a.kind === "highlight"), ...anns.filter((a) => a.kind !== "highlight")];
+
+  for (const a of ordered) {
+    switch (a.kind) {
+      case "highlight":
+        page.drawRectangle({ x: a.x, y: Y(a.y + a.h), width: a.w, height: a.h, color: hex(a.color), blendMode: BlendMode.Multiply });
+        break;
+      case "rect": {
+        const inset = a.fill ? 0 : a.width / 2;
+        page.drawRectangle({
+          x: a.x + inset,
+          y: Y(a.y + a.h) + inset,
+          width: Math.max(0, a.w - inset * 2),
+          height: Math.max(0, a.h - inset * 2),
+          ...(a.fill ? { color: hex(a.color) } : { borderColor: hex(a.color), borderWidth: a.width }),
+        });
+        break;
+      }
+      case "ellipse": {
+        const inset = a.fill ? 0 : a.width / 2;
+        page.drawEllipse({
+          x: a.x + a.w / 2,
+          y: Y(a.y + a.h / 2),
+          xScale: Math.max(0, a.w / 2 - inset),
+          yScale: Math.max(0, a.h / 2 - inset),
+          ...(a.fill ? { color: hex(a.color) } : { borderColor: hex(a.color), borderWidth: a.width }),
+        });
+        break;
+      }
+      case "arrow":
+      case "line":
+        page.drawLine({
+          start: { x: a.x1, y: Y(a.y1) },
+          end: { x: a.x2, y: Y(a.y2) },
+          thickness: a.width,
+          color: hex(a.color),
+          lineCap: LineCapStyle.Round,
+        });
+        if (a.kind === "arrow") page.drawSvgPath(arrowHead(a.x1, a.y1, a.x2, a.y2, a.width), { x: 0, y: H, color: hex(a.color) });
+        break;
+      case "ink":
+        for (const p of a.paths) {
+          page.drawSvgPath(smoothPath(p), {
+            x: 0,
+            y: H,
+            borderColor: hex(a.color),
+            borderWidth: a.width,
+            borderLineCap: LineCapStyle.Round,
+          });
+        }
+        break;
+      case "image": {
+        const img = await load.getImage(a.src, a.mime);
+        page.drawImage(img, { x: a.x, y: Y(a.y + a.h), width: a.w, height: a.h });
+        break;
+      }
+      case "text": {
+        const font = await load.getFont(a);
+        const chars = new Set(font.getCharacterSet());
+        const safe = [...a.text].map((ch) => (ch === "\n" || chars.has(ch.codePointAt(0)!) ? ch : "?")).join("");
+        const measure = (s: string) => font.widthOfTextAtSize(s, a.size);
+        const lines = wrapText(safe, a.w, measure);
+        const base = baselines(a, lines.length);
+        lines.forEach((line, i) => {
+          if (!line) return;
+          page.drawText(line, { x: a.x, y: Y(a.y + base[i]), size: a.size, font, color: hex(a.color) });
+        });
+        break;
+      }
+    }
+  }
+
+  page.pushOperators(popGraphicsState());
 }
 
 export function stripExt(name: string) {

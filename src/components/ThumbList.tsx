@@ -18,6 +18,10 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { Action, PageRef, SourceDoc } from "../store";
 import { PageCanvas } from "./PageCanvas";
+import type { Ann } from "../annotations/types";
+import { AnnotationLayer } from "../annotations/AnnotationLayer";
+
+const EMPTY: Ann[] = [];
 
 type Layout = "rail" | "grid";
 
@@ -30,12 +34,14 @@ type Props = {
   dealKey: number;
   dispatch: (a: Action) => void;
   onOpen: (id: string) => void;
+  annsByPage: Map<string, Ann[]>;
+  fontsReady: boolean;
 };
 
 const BOX = { rail: 128, grid: 184 } as const;
 const DEAL_LIMIT = 18;
 
-export function ThumbList({ layout, pages, docs, selected, current, dealKey, dispatch, onOpen }: Props) {
+export function ThumbList({ layout, pages, docs, selected, current, dealKey, dispatch, onOpen, annsByPage, fontsReady }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -179,6 +185,8 @@ export function ThumbList({ layout, pages, docs, selected, current, dealKey, dis
               onClick={(e) => onClick(e, p.id)}
               onDoubleClick={() => onOpen(p.id)}
               onFocus={() => setFocusId(p.id)}
+              anns={annsByPage.get(p.id) ?? EMPTY}
+              fontsReady={fontsReady}
             />
           ))}
         </div>
@@ -186,7 +194,7 @@ export function ThumbList({ layout, pages, docs, selected, current, dealKey, dis
       <DragOverlay dropAnimation={{ duration: 200, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }}>
         {active && (
           <div className="thumb thumb-lifted" style={{ width: BOX[layout] + 16 }}>
-            <Paper page={active} doc={docs[active.docId]} box={BOX[layout]} />
+            <Paper page={active} doc={docs[active.docId]} box={BOX[layout]} anns={annsByPage.get(active.id) ?? EMPTY} fontsReady={fontsReady} />
           </div>
         )}
       </DragOverlay>
@@ -206,9 +214,11 @@ type ThumbProps = {
   onClick: (e: MouseEvent) => void;
   onDoubleClick: () => void;
   onFocus: () => void;
+  anns: Ann[];
+  fontsReady: boolean;
 };
 
-function SortableThumb({ page, doc, number, box, selected, current, tabbable, deal, ...handlers }: ThumbProps) {
+function SortableThumb({ page, doc, number, box, selected, current, tabbable, deal, anns, fontsReady, ...handlers }: ThumbProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: page.id });
   const style = {
     transform: CSS.Translate.toString(transform),
@@ -236,14 +246,14 @@ function SortableThumb({ page, doc, number, box, selected, current, tabbable, de
       className="thumb"
       {...handlers}
     >
-      <Paper page={page} doc={doc} box={box} />
+      <Paper page={page} doc={doc} box={box} anns={anns} fontsReady={fontsReady} />
       <span className="thumb-num">{number}</span>
     </div>
   );
 }
 
 /** The page drawn once, upright, then turned with CSS so a rotation animates instead of redrawing. */
-function Paper({ page, doc, box }: { page: PageRef; doc: SourceDoc; box: number }) {
+function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: SourceDoc; box: number; anns: Ann[]; fontsReady: boolean }) {
   const size = doc.sizes[page.index];
   const turned = (size.rotate / 90) % 2 === 1;
   const w = turned ? size.height : size.width;
@@ -258,6 +268,9 @@ function Paper({ page, doc, box }: { page: PageRef; doc: SourceDoc; box: number 
         style={{ width: Math.round(w * scale), height: Math.round(h * scale), transform: `rotate(${angle}deg)` }}
       >
         <PageCanvas doc={doc} index={page.index} width={Math.round(w * scale)} cache />
+        {anns.length > 0 && (
+          <AnnotationLayer pageId={page.id} W={w} H={h} scale={Math.round(w * scale) / w} rotation={0} anns={anns} fontsReady={fontsReady} />
+        )}
       </span>
     </span>
   );

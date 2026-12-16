@@ -1,0 +1,168 @@
+import type { Ann, Box } from "./types";
+
+export function bbox(a: Ann, textSize?: { w: number; h: number }): Box {
+  switch (a.kind) {
+    case "text":
+      return { x: a.x, y: a.y, w: textSize?.w ?? a.w ?? 0, h: textSize?.h ?? a.size * 1.2 };
+    case "arrow":
+    case "line": {
+      const x = Math.min(a.x1, a.x2);
+      const y = Math.min(a.y1, a.y2);
+      return { x, y, w: Math.abs(a.x2 - a.x1), h: Math.abs(a.y2 - a.y1) };
+    }
+    case "ink": {
+      let x0 = Infinity,
+        y0 = Infinity,
+        x1 = -Infinity,
+        y1 = -Infinity;
+      for (const p of a.paths)
+        for (const [x, y] of p) {
+          x0 = Math.min(x0, x);
+          y0 = Math.min(y0, y);
+          x1 = Math.max(x1, x);
+          y1 = Math.max(y1, y);
+        }
+      const pad = a.width / 2;
+      return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + a.width, h: y1 - y0 + a.width };
+    }
+    default:
+      return { x: a.x, y: a.y, w: a.w, h: a.h };
+  }
+}
+
+export function translate(a: Ann, dx: number, dy: number): Ann {
+  switch (a.kind) {
+    case "arrow":
+    case "line":
+      return { ...a, x1: a.x1 + dx, y1: a.y1 + dy, x2: a.x2 + dx, y2: a.y2 + dy };
+    case "ink":
+      return { ...a, paths: a.paths.map((p) => p.map(([x, y]) => [x + dx, y + dy])) };
+    default:
+      return { ...a, x: a.x + dx, y: a.y + dy };
+  }
+}
+
+/** Fits an annotation into a new box, scaling what it contains. */
+export function fitTo(a: Ann, from: Box, to: Box): Ann {
+  const sx = from.w ? to.w / from.w : 1;
+  const sy = from.h ? to.h / from.h : 1;
+  const mapX = (x: number) => to.x + (x - from.x) * sx;
+  const mapY = (y: number) => to.y + (y - from.y) * sy;
+  switch (a.kind) {
+    case "text":
+      return { ...a, x: to.x, y: to.y, w: Math.max(24, to.w) };
+    case "ink":
+      return { ...a, paths: a.paths.map((p) => p.map(([x, y]) => [mapX(x), mapY(y)])) };
+    case "arrow":
+    case "line":
+      return { ...a, x1: mapX(a.x1), y1: mapY(a.y1), x2: mapX(a.x2), y2: mapY(a.y2) };
+    default:
+      return { ...a, ...to };
+  }
+}
+
+export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+export function resizeBox(b: Box, h: Handle, dx: number, dy: number, keepRatio: boolean): Box {
+  let { x, y, w, h: hh } = b;
+  if (h.includes("w")) {
+    x += dx;
+    w -= dx;
+  }
+  if (h.includes("e")) w += dx;
+  if (h.includes("n")) {
+    y += dy;
+    hh -= dy;
+  }
+  if (h.includes("s")) hh += dy;
+  if (keepRatio && b.w && b.h && h.length === 2) {
+    const ratio = b.w / b.h;
+    if (Math.abs(w / ratio) > Math.abs(hh)) {
+      const nh = w / ratio;
+      if (h.includes("n")) y += hh - nh;
+      hh = nh;
+    } else {
+      const nw = hh * ratio;
+      if (h.includes("w")) x += w - nw;
+      w = nw;
+    }
+  }
+  if (w < 0) {
+    x += w;
+    w = -w;
+  }
+  if (hh < 0) {
+    y += hh;
+    hh = -hh;
+  }
+  return { x, y, w: Math.max(w, 4), h: Math.max(hh, 4) };
+}
+
+/** A smooth SVG path through the points (midpoint quadratic curves). Same string on screen and in the PDF. */
+export function smoothPath(points: number[][]) {
+  if (points.length === 0) return "";
+  const f = (n: number) => Math.round(n * 100) / 100;
+  if (points.length < 3) {
+    const [a, b = a] = points;
+    return `M${f(a[0])} ${f(a[1])}L${f(b[0] + 0.01)} ${f(b[1])}`;
+  }
+  let d = `M${f(points[0][0])} ${f(points[0][1])}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [x, y] = points[i];
+    const [nx, ny] = points[i + 1];
+    d += `Q${f(x)} ${f(y)} ${f((x + nx) / 2)} ${f((y + ny) / 2)}`;
+  }
+  const last = points[points.length - 1];
+  return d + `L${f(last[0])} ${f(last[1])}`;
+}
+
+/** Drops points closer than `min` to the previous one, so long strokes stay light. */
+export function simplify(points: number[][], min = 0.8) {
+  const out: number[][] = [];
+  for (const p of points) {
+    const q = out[out.length - 1];
+    if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= min) out.push(p);
+  }
+  const last = points[points.length - 1];
+  if (last && out[out.length - 1] !== last) out.push(last);
+  return out;
+}
+
+export function arrowHead(x1: number, y1: number, x2: number, y2: number, width: number) {
+  const len = Math.max(8, width * 4.5);
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  const a1 = ang + Math.PI * 0.82;
+  const a2 = ang - Math.PI * 0.82;
+  return `M${x2} ${y2}L${x2 + len * Math.cos(a1)} ${y2 + len * Math.sin(a1)}L${x2 + len * Math.cos(a2)} ${y2 + len * Math.sin(a2)}Z`;
+}
+
+/** Converts a pointer position on screen to page space, undoing the page's zoom and rotation. */
+export function toPageSpace(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  scale: number,
+  rotation: number,
+  W: number,
+  H: number,
+) {
+  const sx = (clientX - (rect.left + rect.width / 2)) / scale;
+  const sy = (clientY - (rect.top + rect.height / 2)) / scale;
+  const [x, y] = unrotate(sx, sy, rotation);
+  return { x: x + W / 2, y: y + H / 2 };
+}
+
+export function unrotate(dx: number, dy: number, rotation: number) {
+  const r = (rotation * Math.PI) / 180;
+  const c = Math.round(Math.cos(r));
+  const s = Math.round(Math.sin(r));
+  return [c * dx + s * dy, -s * dx + c * dy];
+}
+
+export function clampBox(b: Box, W: number, H: number): Box {
+  return {
+    ...b,
+    x: Math.min(Math.max(b.x, -b.w + 8), W - 8),
+    y: Math.min(Math.max(b.y, -b.h + 8), H - 8),
+  };
+}

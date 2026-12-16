@@ -3,6 +3,8 @@ import type { PageRef, SourceDoc } from "../store";
 import { displaySize } from "../lib/pdf";
 import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
+import type { Ann } from "../annotations/types";
+import { AnnotationLayer, type LayerControl } from "../annotations/AnnotationLayer";
 
 type Props = {
   pages: PageRef[];
@@ -14,12 +16,17 @@ type Props = {
   onCurrent: (id: string) => void;
   onWidth: (w: number) => void;
   onZoomStep: (dir: 1 | -1) => void;
+  annsByPage: Map<string, Ann[]>;
+  control: LayerControl;
+  fontsReady: boolean;
 };
+
+const EMPTY: Ann[] = [];
 
 export type DeskHandle = { scrollTo: (id: string) => void };
 
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, fontsReady },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -83,13 +90,14 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
   const sel = new Set(selected);
 
   return (
-    <div className="desk desk-read" ref={scroller} tabIndex={-1} aria-label="Vista de lectura">
+    <div className="desk desk-read" ref={scroller} tabIndex={-1} aria-label="Vista de lectura" data-tool={control.tool}>
       <div className="desk-column" key={dealKey}>
         {pages.map((p, i) => {
           const doc = docs[p.docId];
           const size = displaySize(doc.sizes[p.index], p.rotation);
           const w = Math.round(size.width * scale);
           const h = Math.round(size.height * scale);
+          const base = displaySize(doc.sizes[p.index], 0);
           return (
             <figure
               key={p.id}
@@ -101,6 +109,16 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
             >
               <div className="paper paper-page" style={{ width: w, height: h }}>
                 <PageCanvas doc={doc} index={p.index} width={w} rotation={p.rotation} />
+                <AnnotationLayer
+                  pageId={p.id}
+                  W={base.width}
+                  H={base.height}
+                  scale={w / size.width}
+                  rotation={p.rotation}
+                  anns={annsByPage.get(p.id) ?? EMPTY}
+                  fontsReady={fontsReady}
+                  control={control}
+                />
               </div>
               <figcaption className="page-num">
                 {i + 1} <span className="of">de {pages.length}</span>

@@ -11,6 +11,60 @@ import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
 import { Desk, type DeskHandle } from "./components/Desk";
 import { CloseDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
+import { DEFAULT_PROPS, TOOL_KEYS, type Ann, type AnnKind, type Tool, type ToolProps } from "./annotations/types";
+import type { LayerControl } from "./annotations/AnnotationLayer";
+import { ToolPalette } from "./annotations/ToolPalette";
+import { PropsBar } from "./annotations/PropsBar";
+import { SignatureDialog, type SavedSignature } from "./annotations/SignatureDialog";
+import { translate } from "./annotations/geometry";
+import { loadBundledFonts, localFamilies, prepareLocalFont, requestLocalFonts } from "./annotations/fonts";
+
+const PROPS_KEY = "pliego.toolProps";
+
+function loadProps(): ToolProps {
+  try {
+    return { ...DEFAULT_PROPS, ...JSON.parse(localStorage.getItem(PROPS_KEY) ?? "{}") };
+  } catch {
+    return DEFAULT_PROPS;
+  }
+}
+
+/** Reads an image file; formats the PDF cannot hold (WebP, GIF, SVG…) are converted to PNG. */
+async function readImage(file: File) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w = img.naturalWidth || 300;
+    const h = img.naturalHeight || 200;
+    if (file.type === "image/png" || file.type === "image/jpeg") {
+      const src = await new Promise<string>((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result));
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      return { src, mime: file.type as "image/png" | "image/jpeg", w, h };
+    }
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    c.getContext("2d")!.drawImage(img, 0, 0, w, h);
+    return { src: c.toDataURL("image/png"), mime: "image/png" as const, w, h };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const DRAW_TOOLS: Partial<Record<Tool, AnnKind>> = {
+  text: "text",
+  highlight: "highlight",
+  ink: "ink",
+  rect: "rect",
+  ellipse: "ellipse",
+  arrow: "arrow",
+};
 
 const PX_PER_PT = 96 / 72;
 const ZOOM_STEPS = [0.25, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4];
@@ -28,7 +82,13 @@ export default function App() {
   const [dealKey, setDealKey] = useState(0);
   const [showKeys, setShowKeys] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [tool, setTool] = useState<Tool>("select");
+  const [toolProps, setToolProps] = useState<ToolProps>(loadProps);
+  const [fontsReady, setFontsReady] = useState(false);
+  const [localFonts, setLocalFonts] = useState<string[]>([]);
+  const [showSignature, setShowSignature] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
   const desk = useRef<DeskHandle>(null);
   const toastSeq = useRef(0);
 
@@ -37,6 +97,21 @@ export default function App() {
   const { pages, docs, selected } = state;
   const firstDoc = pages[0] ? docs[pages[0].docId] : Object.values(docs)[0];
   const docName = firstDoc?.name ?? "";
+
+  const annsByPage = useMemo(() => {
+    const m = new Map<string, Ann[]>();
+    for (const a of state.anns) {
+      const l = m.get(a.pageId);
+      if (l) l.push(a);
+      else m.set(a.pageId, [a]);
+    }
+    return m;
+  }, [state.anns]);
+  const selectedAnn = state.annSel ? (state.anns.find((a) => a.id === state.annSel) ?? null) : null;
+
+  useEffect(() => {
+    if (hasDoc && !fontsReady) loadBundledFonts().then(() => setFontsReady(true));
+  }, [hasDoc, fontsReady]);
 
   const notify = useCallback((t: Omit<ToastData, "id">) => setToast({ ...t, id: ++toastSeq.current }), []);
   const clearToast = useCallback(() => setToast(null), []);
@@ -123,14 +198,21 @@ export default function App() {
       if (!list.length) return;
       setSaving(true);
       try {
-        const bytes = await buildPdf(list, docs);
+        const ids = new Set(list.map((p) => p.id));
+        const { bytes, fontFallback } = await buildPdf(list, docs, state.anns.filter((a) => ids.has(a.pageId)));
+        if (fontFallback) {
+          notify({
+            tone: "error",
+            message: "Una fuente de tu equipo no se pudo incrustar y se usó Sans en su lugar. Revisa el texto en el PDF descargado.",
+          });
+        }
         const sources = new Set(list.map((p) => p.docId)).size;
         const base = stripExt(docs[list[0].docId].name);
         const name =
           which === "selection" ? `${base} (extracto).pdf` : sources > 1 ? `${base} (unido).pdf` : `${base} (editado).pdf`;
         downloadBytes(bytes, name);
         if (which === "all") dispatch({ type: "saved" });
-        notify({ message: `PDF descargado: ${name}` });
+        if (!fontFallback) notify({ message: `PDF descargado: ${name}` });
       } catch (err) {
         notify({
           tone: "error",
@@ -143,7 +225,7 @@ export default function App() {
         setSaving(false);
       }
     },
-    [docs, pages, selected, notify],
+    [docs, pages, selected, notify, state.anns],
   );
 
   /* ---------- Page actions ---------- */
@@ -158,6 +240,160 @@ export default function App() {
       });
     },
     [notify],
+  );
+
+  /* ---------- Annotations ---------- */
+
+  /** The page new images and signatures go to: the one being read. */
+  const targetPage = useCallback(() => {
+    const ref = pages.find((p) => p.id === current) ?? pages[0];
+    if (!ref) return null;
+    const size = displaySize(docs[ref.docId].sizes[ref.index], 0);
+    return { ref, W: size.width, H: size.height };
+  }, [pages, current, docs]);
+
+  const chooseTool = useCallback(
+    (t: Tool) => {
+      if (t === "image") {
+        imageInput.current?.click();
+        return;
+      }
+      if (t === "signature") {
+        setShowSignature(true);
+        return;
+      }
+      setTool(t);
+      if (t !== "select") dispatch({ type: "selectAnn", id: null });
+      if (view !== "read") setView("read");
+    },
+    [view],
+  );
+
+  const placeImage = useCallback(
+    async (file: File) => {
+      const page = targetPage();
+      if (!page) return;
+      try {
+        const img = await readImage(file);
+        const w = Math.min((img.w * 72) / 96, page.W * 0.6);
+        const h = (w * img.h) / img.w;
+        dispatch({
+          type: "addAnn",
+          ann: { id: uid("a"), pageId: page.ref.id, kind: "image", x: (page.W - w) / 2, y: (page.H - h) / 2, w, h, src: img.src, mime: img.mime },
+        });
+        setTool("select");
+      } catch {
+        notify({ tone: "error", message: `No se pudo leer «${file.name}». Prueba con una imagen PNG o JPG.` });
+      }
+    },
+    [targetPage, notify],
+  );
+
+  const placeSignature = useCallback(
+    (sig: SavedSignature) => {
+      setShowSignature(false);
+      const page = targetPage();
+      if (!page) return;
+      const s = Math.min(160, page.W * 0.4) / sig.w;
+      const w = sig.w * s;
+      const h = sig.h * s;
+      const x = (page.W - w) / 2;
+      const y = page.H * 0.7 - h / 2;
+      dispatch({
+        type: "addAnn",
+        ann: {
+          id: uid("a"),
+          pageId: page.ref.id,
+          kind: "ink",
+          color: sig.color,
+          width: Math.max(1, 2.6 * s),
+          paths: sig.paths.map((p) => p.map(([px, py]) => [x + px * s, y + py * s])),
+        },
+      });
+      setTool("select");
+    },
+    [targetPage],
+  );
+
+  /** The properties shown: those of the selected annotation, or of the tool about to draw. */
+  const propsCtx: AnnKind | null = selectedAnn ? selectedAnn.kind : view === "read" ? (DRAW_TOOLS[tool] ?? null) : null;
+  const propsValues = useMemo<ToolProps>(() => {
+    const a = selectedAnn;
+    if (!a) return toolProps;
+    const v = { ...toolProps };
+    if (a.kind === "highlight") v.marker = a.color;
+    else if ("color" in a) v.color = a.color;
+    if ("width" in a && typeof a.width === "number") v.width = a.width;
+    if (a.kind === "rect" || a.kind === "ellipse") v.fill = a.fill;
+    if (a.kind === "text") Object.assign(v, { font: a.font, size: a.size, bold: a.bold, italic: a.italic });
+    return v;
+  }, [selectedAnn, toolProps]);
+
+  const changeProps = useCallback(
+    async (patch: Partial<ToolProps>) => {
+      if (patch.font) await prepareLocalFont(patch.font);
+      setToolProps((p) => {
+        const next = { ...p, ...patch };
+        localStorage.setItem(PROPS_KEY, JSON.stringify(next));
+        return next;
+      });
+      const a = selectedAnn;
+      if (!a) return;
+      const n: Record<string, unknown> = { ...a };
+      if (patch.marker && a.kind === "highlight") n.color = patch.marker;
+      if (patch.color && a.kind !== "highlight" && a.kind !== "image") n.color = patch.color;
+      if (patch.width && (a.kind === "rect" || a.kind === "ellipse" || a.kind === "arrow" || a.kind === "line" || a.kind === "ink"))
+        n.width = patch.width;
+      if (patch.fill !== undefined && (a.kind === "rect" || a.kind === "ellipse")) n.fill = patch.fill;
+      if (a.kind === "text") for (const k of ["font", "size", "bold", "italic"] as const) if (patch[k] !== undefined) n[k] = patch[k];
+      dispatch({ type: "updateAnn", ann: n as unknown as Ann });
+    },
+    [selectedAnn],
+  );
+
+  const askLocalFonts = useCallback(async () => {
+    try {
+      const fams = await requestLocalFonts();
+      setLocalFonts(fams);
+      notify({ message: `Ya puedes usar ${fams.length} fuentes de tu equipo. Elígelas en la lista de fuentes.` });
+    } catch (err) {
+      const denied = (err as { name?: string })?.name === "NotAllowedError" || (err as { name?: string })?.name === "SecurityError";
+      notify({
+        tone: "error",
+        message: denied
+          ? "El navegador no dio permiso para leer tus fuentes. Puedes activarlo en la configuración del sitio (icono junto a la dirección)."
+          : "Este navegador no permite usar las fuentes de tu equipo. Ábrelo en Chrome o Edge para usarlas.",
+      });
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    // If the browser already granted access in an earlier visit, the list loads without asking.
+    if (!hasDoc || localFonts.length) return;
+    const perms = navigator.permissions as unknown as { query: (d: { name: string }) => Promise<PermissionStatus> } | undefined;
+    perms
+      ?.query({ name: "local-fonts" })
+      .then((s) => {
+        if (s.state === "granted") requestLocalFonts().then(setLocalFonts, () => undefined);
+      })
+      .catch(() => undefined);
+    setLocalFonts(localFamilies());
+  }, [hasDoc, localFonts.length]);
+
+  const duplicateAnn = useCallback(() => {
+    if (!selectedAnn) return;
+    dispatch({ type: "addAnn", ann: { ...translate(selectedAnn, 12, 12), id: uid("a") } });
+  }, [selectedAnn]);
+
+  const control = useMemo<LayerControl>(
+    () => ({
+      tool,
+      props: toolProps,
+      selectedId: state.annSel,
+      dispatch,
+      onPlaced: () => setTool("select"),
+    }),
+    [tool, toolProps, state.annSel],
   );
 
   const targetIds = useCallback(() => (selected.length ? selected : current ? [current] : []), [selected, current]);
@@ -223,6 +459,9 @@ export default function App() {
       } else if (mod && k === "y") {
         e.preventDefault();
         dispatch({ type: "redo" });
+      } else if (mod && k === "d" && selectedAnn) {
+        e.preventDefault();
+        duplicateAnn();
       } else if (mod && k === "a") {
         e.preventDefault();
         dispatch({ type: "selectAll" });
@@ -237,23 +476,43 @@ export default function App() {
         setZoom("fit");
       } else if (mod || e.altKey) {
         return;
+      } else if ((k === "delete" || k === "backspace") && selectedAnn) {
+        e.preventDefault();
+        dispatch({ type: "removeAnn", id: selectedAnn.id });
       } else if (k === "delete" || k === "backspace") {
         e.preventDefault();
         remove(targetIds());
+      } else if (selectedAnn && k.startsWith("arrow")) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = k === "arrowleft" ? -step : k === "arrowright" ? step : 0;
+        const dy = k === "arrowup" ? -step : k === "arrowdown" ? step : 0;
+        dispatch({ type: "updateAnn", ann: translate(selectedAnn, dx, dy) });
+      } else if (selectedAnn?.kind === "text" && k === "enter") {
+        e.preventDefault();
+        document
+          .querySelector(`[data-page-layer="${selectedAnn.pageId}"]`)
+          ?.dispatchEvent(new CustomEvent("pliego:edit", { detail: selectedAnn.id }));
+      } else if (view === "read" && !e.shiftKey && TOOL_KEYS[k]) {
+        e.preventDefault();
+        chooseTool(TOOL_KEYS[k]);
       } else if (k === "r") {
         e.preventDefault();
         dispatch({ type: "rotate", ids: targetIds(), delta: e.shiftKey ? -90 : 90 });
-      } else if (k === "v") {
+      } else if (k === "g") {
+        setTool("select");
         setView((v) => (v === "read" ? "organize" : "read"));
       } else if (k === "escape") {
-        dispatch({ type: "clearSelection" });
+        if (selectedAnn) dispatch({ type: "selectAnn", id: null });
+        else if (tool !== "select") setTool("select");
+        else dispatch({ type: "clearSelection" });
       } else if (e.key === "?") {
         setShowKeys(true);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds]);
+  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selectedAnn, duplicateAnn, view, chooseTool, tool]);
 
   /* ---------- Files dropped anywhere on the window ---------- */
 
@@ -321,6 +580,20 @@ export default function App() {
     />
   );
 
+  const imagePicker = (
+    <input
+      ref={imageInput}
+      type="file"
+      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+      hidden
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) placeImage(f);
+        e.target.value = "";
+      }}
+    />
+  );
+
   const overlays = (
     <>
       <Toast toast={toast} onDone={clearToast} />
@@ -349,7 +622,10 @@ export default function App() {
         canUndo={state.past.length > 0}
         canRedo={state.future.length > 0}
         saving={saving}
-        onView={setView}
+        onView={(v) => {
+          setView(v);
+          setTool("select");
+        }}
         onUndo={() => dispatch({ type: "undo" })}
         onRedo={() => dispatch({ type: "redo" })}
         onZoom={stepZoom}
@@ -388,6 +664,8 @@ export default function App() {
                 dealKey={dealKey}
                 dispatch={dispatch}
                 onOpen={openPage}
+                annsByPage={annsByPage}
+                fontsReady={fontsReady}
               />
             </aside>
             <Desk
@@ -400,6 +678,20 @@ export default function App() {
               onCurrent={setCurrent}
               onWidth={setDeskWidth}
               onZoomStep={stepZoom}
+              annsByPage={annsByPage}
+              control={control}
+              fontsReady={fontsReady}
+            />
+            <ToolPalette tool={tool} onTool={chooseTool} />
+            <PropsBar
+              ctx={propsCtx}
+              values={propsValues}
+              selected={!!selectedAnn}
+              localFonts={localFonts}
+              onChange={changeProps}
+              onRequestLocalFonts={askLocalFonts}
+              onDelete={() => selectedAnn && dispatch({ type: "removeAnn", id: selectedAnn.id })}
+              onDuplicate={duplicateAnn}
             />
           </>
         ) : (
@@ -417,6 +709,8 @@ export default function App() {
               dealKey={dealKey}
               dispatch={dispatch}
               onOpen={openPage}
+              annsByPage={annsByPage}
+              fontsReady={fontsReady}
             />
             </div>
           </div>
@@ -453,7 +747,9 @@ export default function App() {
         onCancel={() => setConfirmClose(false)}
         onConfirm={closeDoc}
       />
+      <SignatureDialog open={showSignature} onClose={() => setShowSignature(false)} onPlace={placeSignature} />
       {input}
+      {imagePicker}
       {overlays}
     </div>
   );

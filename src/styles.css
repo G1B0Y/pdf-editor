@@ -520,6 +520,7 @@ kbd {
 
 .app {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--topbar-h) 1fr;
   height: 100%;
   overflow: hidden;
@@ -654,6 +655,8 @@ kbd {
   position: relative;
   display: flex;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* ---------- Rail ---------- */
@@ -1212,6 +1215,459 @@ kbd {
   color: var(--graphite);
 }
 
+/* ============================================================
+   Annotations
+   ============================================================ */
+
+.paper-page {
+  overflow: visible;
+}
+
+.paper-page .page-canvas {
+  border-radius: var(--r-paper);
+}
+
+/* Page space: 1 CSS pixel = 1 point, then turned and zoomed with the page. */
+.ann-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center;
+  pointer-events: none;
+}
+
+.ann-overlay[data-interactive="true"] {
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.ann-overlay > .ann-svg,
+.ann-overlay > .ann-hits,
+.ann-overlay > .ann-sel {
+  position: absolute;
+  inset: 0;
+}
+
+/* Highlighter ink multiplies with the page, like a real marker: dark text stays dark. */
+.ann-marker {
+  mix-blend-mode: multiply;
+}
+
+.ann-hl,
+.ann-img {
+  position: absolute;
+}
+
+.ann-img {
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.ann-svg {
+  overflow: visible;
+}
+
+.ann-hits {
+  pointer-events: none;
+}
+
+.ann-hit {
+  position: absolute;
+  pointer-events: auto;
+  cursor: move;
+}
+
+.ann-sel {
+  pointer-events: none;
+}
+
+.ann-frame {
+  position: absolute;
+  outline: 1.5px solid var(--cyan);
+}
+
+.ann-handle {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--cyan);
+  border-radius: 2px;
+  background: #fff;
+  pointer-events: auto;
+}
+
+.ann-handle[data-dir="n"],
+.ann-handle[data-dir="s"] {
+  cursor: ns-resize;
+}
+.ann-handle[data-dir="e"],
+.ann-handle[data-dir="w"] {
+  cursor: ew-resize;
+}
+.ann-handle[data-dir="nw"],
+.ann-handle[data-dir="se"] {
+  cursor: nwse-resize;
+}
+.ann-handle[data-dir="ne"],
+.ann-handle[data-dir="sw"] {
+  cursor: nesw-resize;
+}
+.ann-handle:not([data-dir]) {
+  border-radius: 50%;
+  cursor: move;
+}
+
+.ann-sel[data-dragging="true"] .ann-handle {
+  opacity: 0;
+}
+
+.ann-editor {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(255 255 255 / 0.6);
+  outline: 1.5px dashed var(--cyan);
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.ann-editor:focus-visible {
+  outline-style: dashed;
+  outline-color: var(--cyan);
+}
+
+/* Cursor says what a press on the page will do. */
+.desk[data-tool="text"] .ann-overlay {
+  cursor: text;
+}
+.desk[data-tool="highlight"] .ann-overlay,
+.desk[data-tool="rect"] .ann-overlay,
+.desk[data-tool="ellipse"] .ann-overlay,
+.desk[data-tool="arrow"] .ann-overlay,
+.desk[data-tool="ink"] .ann-overlay {
+  cursor: crosshair;
+}
+
+/* ---------- Tool palette ---------- */
+
+.palette {
+  position: absolute;
+  left: calc(var(--rail-w) + 16px);
+  top: 50%;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-surface);
+  background: var(--chrome);
+  box-shadow: 0 1px 2px rgb(26 34 56 / 0.08), 0 8px 24px -12px rgb(26 34 56 / 0.3);
+  transform: translateY(-50%);
+}
+
+.palette-slot[data-end="true"] {
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.palette-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  transition:
+    background-color var(--motion-150) var(--ease-out),
+    color var(--motion-150) var(--ease-out);
+}
+
+.palette-btn:hover {
+  background: var(--chrome-2);
+}
+
+.palette-btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.tip-right {
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translate(-4px, -50%);
+}
+
+.palette-btn:hover .tip,
+.palette-btn:focus-visible .tip {
+  opacity: 1;
+  transform: translate(0, -50%);
+  transition:
+    opacity var(--motion-150) var(--ease-out) 300ms,
+    transform var(--motion-150) var(--ease-out) 300ms;
+}
+
+.palette-btn:focus-visible .tip {
+  transition-delay: 0ms;
+}
+
+/* ---------- Properties bar ---------- */
+
+.propsbar {
+  position: absolute;
+  top: 12px;
+  left: calc(var(--rail-w) + (100% - var(--rail-w)) / 2);
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - var(--rail-w) - 120px);
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-surface);
+  background: var(--chrome);
+  box-shadow: 0 1px 2px rgb(26 34 56 / 0.08), 0 8px 24px -12px rgb(26 34 56 / 0.3);
+  transform: translate(-50%, 0);
+  opacity: 1;
+  transition:
+    transform var(--motion-200) var(--ease-out),
+    opacity var(--motion-200) var(--ease-out);
+}
+
+.propsbar[data-state="closed"] {
+  transform: translate(-50%, -6px);
+  opacity: 0;
+  transition-duration: var(--motion-150);
+  transition-timing-function: var(--ease-in);
+}
+
+.propsbar select {
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23535b69' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  font-size: var(--t-13);
+  appearance: none;
+  text-overflow: ellipsis;
+}
+
+.propsbar select:hover {
+  border-color: var(--line-strong);
+}
+
+.pb-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+.pb-toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  transition: background-color var(--motion-150) var(--ease-out);
+}
+
+.pb-toggle:hover {
+  background: var(--chrome-2);
+}
+
+.pb-toggle[aria-pressed="true"],
+.pb-toggle[aria-checked="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+
+.pb-danger {
+  color: var(--danger);
+}
+
+.pb-danger:hover {
+  background: var(--danger-wash);
+}
+
+.widths {
+  display: flex;
+  gap: 2px;
+}
+
+.width-glyph {
+  display: block;
+  width: 16px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.swatches {
+  display: flex;
+  gap: 2px;
+}
+
+.swatch {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+}
+
+.swatch::after {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgb(26 34 56 / 0.2);
+  transition: transform var(--motion-150) var(--ease-out);
+}
+
+.swatch:hover {
+  background: var(--chrome-2);
+}
+
+.swatch[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.segmented-sm {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-control);
+  background: var(--chrome-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.segmented-sm button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-size: var(--t-12);
+  font-weight: 600;
+  color: var(--graphite);
+}
+
+.segmented-sm button[aria-checked="true"] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* ---------- Signature dialog ---------- */
+
+.sig-label {
+  margin: 4px 0 8px;
+  font-size: var(--t-13);
+}
+
+.sig-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.sig-item {
+  position: relative;
+}
+
+.sig-pick {
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 64px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  transition: border-color var(--motion-150) var(--ease-out);
+}
+
+.sig-pick:hover {
+  border-color: var(--cyan);
+}
+
+.sig-pick svg {
+  width: 100%;
+  height: 100%;
+}
+
+.sig-del {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--graphite);
+  opacity: 0;
+  transition: opacity var(--motion-150) var(--ease-out);
+}
+
+.sig-item:hover .sig-del,
+.sig-del:focus-visible {
+  opacity: 1;
+}
+
+.sig-pad-wrap {
+  position: relative;
+}
+
+.sig-pad {
+  display: block;
+  width: 100%;
+  aspect-ratio: 520 / 200;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.sig-baseline {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.sig-placeholder {
+  position: absolute;
+  left: 40px;
+  bottom: 56px;
+  color: var(--line-strong);
+  font-size: var(--t-15);
+  pointer-events: none;
+}
+
+.sig-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
 /* ---------- Narrow screens ---------- */
 
 .hide-sm {
@@ -1227,6 +1683,9 @@ kbd {
 }
 
 @media (max-width: 860px) {
+  :root {
+    --rail-w: 0px;
+  }
   .topbar {
     grid-template-columns: auto 1fr;
     grid-template-rows: 56px 48px;
@@ -1261,6 +1720,41 @@ kbd {
   }
   .rail {
     display: none;
+  }
+  .palette {
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 12px;
+    flex-direction: row;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    margin: 0 auto;
+    overflow-x: auto;
+    transform: none;
+    scrollbar-width: none;
+  }
+  .palette-slot[data-end="true"] {
+    padding: 0 4px 0 0;
+    margin: 0 4px 0 0;
+    border-bottom: 0;
+    border-right: 1px solid var(--line);
+  }
+  .palette .tip {
+    display: none;
+  }
+  .propsbar {
+    left: 8px;
+    right: 8px;
+    width: max-content;
+    max-width: calc(100% - 16px);
+    margin: 0 auto;
+    overflow-x: auto;
+    transform: none;
+    scrollbar-width: none;
+  }
+  .propsbar[data-state="closed"] {
+    transform: translateY(-6px);
   }
   .desk-column {
     padding: 24px 16px 120px;
@@ -1322,4 +1816,9 @@ kbd {
     width: 100%;
     opacity: 0.6;
   }
+}
+
+.dialog-body {
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
 }
