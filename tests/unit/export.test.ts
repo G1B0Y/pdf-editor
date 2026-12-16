@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { PDFCheckBox, PDFDocument, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
 import { buildPdf } from "../../src/lib/export";
-import { loadWritable } from "../../src/lib/decrypt";
 import { fieldKey } from "../../src/forms/fields";
 import { getTextLines } from "../../src/textedit/lines";
 import type { PageRef, SourceDoc } from "../../src/store";

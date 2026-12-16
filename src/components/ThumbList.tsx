@@ -265,7 +265,8 @@ function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: Sourc
   const values = useFormValues();
 
   return (
-    <span className="thumb-box" style={{ width: box, height: box }}>
+    // The picture of the page is for the eyes; the option's label names it.
+    <span className="thumb-box" style={{ width: box, height: box }} aria-hidden="true">
       <span
         className="paper paper-thumb"
         style={{ width: Math.round(w * scale), height: Math.round(h * scale), transform: `rotate(${angle}deg)` }}

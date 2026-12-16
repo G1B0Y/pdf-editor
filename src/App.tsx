@@ -152,6 +152,9 @@ export default function App() {
   );
 
   const notify = useCallback((t: Omit<ToastData, "id">) => setToast({ ...t, id: ++toastSeq.current }), []);
+  useEffect(() => {
+    setToast((t) => (t?.version !== undefined && t.version !== state.version ? null : t));
+  }, [state.version]);
   const clearToast = useCallback(() => setToast(null), []);
 
   /* ---------- Opening files ---------- */
@@ -291,12 +294,15 @@ export default function App() {
     (ids: string[]) => {
       if (!ids.length) return;
       dispatch({ type: "remove", ids });
+      // The offer undoes this removal only: once anything else changes, it no longer applies.
+      const version = state.version + 1;
       notify({
         message: ids.length === 1 ? "Se eliminó 1 página." : `Se eliminaron ${ids.length} páginas.`,
-        action: { label: "Deshacer", run: () => dispatch({ type: "undo" }) },
+        action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+        version,
       });
     },
-    [notify],
+    [notify, state.version],
   );
 
   /* ---------- Annotations ---------- */
@@ -410,7 +416,12 @@ export default function App() {
             : { tone: "error", message: "No se encontró texto en la imagen. Prueba con un escaneo más nítido o mejor iluminado." },
         );
       } catch {
-        notify({ tone: "error", message: "No se pudo reconocer el texto. Vuelve a intentarlo; si sigue fallando, recarga la página." });
+        notify({
+          tone: "error",
+          message: navigator.onLine
+            ? "No se pudo reconocer el texto. Vuelve a intentarlo; si sigue fallando, recarga la página."
+            : "Sin conexión no se puede preparar el reconocimiento de texto la primera vez. Conéctate y vuelve a intentarlo; después funciona sin internet.",
+        });
       } finally {
         setBusy(null);
         setOcrRunning(false);
@@ -709,8 +720,9 @@ export default function App() {
         setTool("select");
         setView((v) => (v === "read" ? "organize" : "read"));
       } else if (k === "escape") {
-        if (selectedAnn) dispatch({ type: "selectAnn", id: null });
-        else if (tool !== "select") setTool("select");
+        // Out of a drawing tool first (what was just drawn stays selected), then out of the selection.
+        if (tool !== "select") setTool("select");
+        else if (selectedAnn) dispatch({ type: "selectAnn", id: null });
         else dispatch({ type: "clearSelection" });
       } else if (e.key === "?") {
         setShowKeys(true);

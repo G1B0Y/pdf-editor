@@ -268,7 +268,9 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       }
       setDrag({ ...drag, ann: next });
     } else if (drag.mode === "move") {
-      const orig = anns.find((a) => a.id === drag.ann.id)!;
+      const orig = anns.find((a) => a.id === drag.ann.id);
+      // Gone while dragging (undone with the keyboard, for instance): stop the drag.
+      if (!orig) return setDrag(null);
       const dx = p.x - drag.start.x;
       const dy = p.y - drag.start.y;
       if (!drag.moved && Math.hypot(dx, dy) * scale < 3) return;
@@ -276,7 +278,8 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       const c = clampBox({ ...b, x: b.x + dx, y: b.y + dy }, W, H);
       setDrag({ ...drag, ann: translate(orig, c.x - b.x, c.y - b.y), moved: true });
     } else if (drag.mode === "resize") {
-      const orig = anns.find((a) => a.id === drag.ann.id)!;
+      const orig = anns.find((a) => a.id === drag.ann.id);
+      if (!orig) return setDrag(null);
       const keep = e.shiftKey !== (orig.kind === "image" || orig.kind === "ink");
       const box = resizeBox(drag.box, drag.handle, p.x - drag.start.x, p.y - drag.start.y, keep);
       setDrag({ ...drag, ann: fitTo(orig, drag.box, box) });
@@ -316,6 +319,7 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       return;
     }
     if (d.mode === "move" && !d.moved) return;
+    if (!anns.some((a) => a.id === d.ann.id)) return;
     control.dispatch({ type: "updateAnn", ann: d.ann });
   }
 
@@ -368,7 +372,7 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       onPointerUp={onPointerUp}
       onPointerCancel={() => setDrag(null)}
       onDoubleClick={onDoubleClick}
-      data-page-layer={pageId}
+      data-page-layer={interactive ? pageId : undefined}
     >
       {shown.map((a) =>
         a.kind === "image" ? (

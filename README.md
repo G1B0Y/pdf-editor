@@ -76,7 +76,7 @@ Para instalarla, la app tiene que estar publicada en una dirección `https` (por
 
 ## Desarrollo
 
-Necesitas Node.js 20 o más reciente.
+Necesitas Node.js 22 o más reciente.
 
 ```bash
 npm install
@@ -89,6 +89,26 @@ npm run dev
 ```bash
 npm run build
 ```
+
+## Pruebas
+
+```bash
+npm run check
+```
+
+Corre todo en orden: tipos, lint, pruebas unitarias, compilación y pruebas en el navegador. Cada parte también se puede correr sola:
+
+- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios.
+- **`npm run test:e2e`**: pruebas en Chromium con Playwright (`tests/e2e`), sobre la app compilada. Abren PDF reales de `tests/fixtures`, hacen lo que haría una persona y revisan el archivo descargado. También prueban el uso sin conexión, el aviso de versión nueva, la accesibilidad con axe, el teclado, varios anchos de pantalla y un teléfono (Pixel 7). Una prueba falla si aparece cualquier error en la consola.
+- **`npm run lint`** y **`npm run typecheck`**.
+
+La primera vez, instala Chromium para Playwright:
+
+```bash
+npx playwright install --with-deps chromium
+```
+
+GitHub Actions corre `.github/workflows/check.yml` con cada push y guarda el informe de Playwright cuando algo falla.
 
 ## Tecnologías
 

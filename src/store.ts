@@ -49,6 +49,8 @@ export type State = {
   annSel: string | null;
   /** What was there when the file opened or was last downloaded. */
   saved: Snapshot;
+  /** Counts every step of history (edits, undo, redo), so an offer to undo knows if it still applies. */
+  version: number;
 };
 
 /** Changes exist if pages or annotations differ from the saved ones; undoing back to them clears it. */
@@ -66,6 +68,7 @@ export const initialState: State = {
   anchor: null,
   annSel: null,
   saved: EMPTY,
+  version: 0,
 };
 
 export type Action =
@@ -74,7 +77,7 @@ export type Action =
   | { type: "move"; ids: string[]; delta: -1 | 1 }
   | { type: "rotate"; ids: string[]; delta: 90 | -90 }
   | { type: "remove"; ids: string[] }
-  | { type: "undo" }
+  | { type: "undo"; ifVersion?: number }
   | { type: "redo" }
   | { type: "select"; id: string; mode: "single" | "toggle" | "range" }
   | { type: "selectAll" }
@@ -101,6 +104,7 @@ function commit(state: State, pages: PageRef[], extra: Partial<State> = {}): Sta
     pages,
     past: [...state.past, snap(state)].slice(-HISTORY_LIMIT),
     future: [],
+    version: state.version + 1,
   };
 }
 
@@ -117,7 +121,7 @@ export function reducer(state: State, action: Action): State {
       const pages = [...state.pages.slice(0, at), ...added, ...state.pages.slice(at)];
       // The very first file is a starting point, not an edit: nothing to undo or download yet.
       if (state.pages.length === 0) {
-        return { ...state, docs, pages, past: [], future: [], saved: { pages, anns: state.anns, fields: state.fields, ocr: state.ocr }, selected: [], anchor: null };
+        return { ...state, docs, pages, past: [], future: [], version: state.version + 1, saved: { pages, anns: state.anns, fields: state.fields, ocr: state.ocr }, selected: [], anchor: null };
       }
       return commit({ ...state, docs }, pages, { selected: added.map((p) => p.id), anchor: added[0]?.id ?? null });
     }
@@ -159,13 +163,14 @@ export function reducer(state: State, action: Action): State {
     }
     case "undo": {
       const prev = state.past.at(-1);
-      if (!prev) return state;
+      if (!prev || (action.ifVersion !== undefined && action.ifVersion !== state.version)) return state;
       const ids = new Set(prev.pages.map((p) => p.id));
       return {
         ...state,
         ...prev,
         past: state.past.slice(0, -1),
         future: [snap(state), ...state.future],
+        version: state.version + 1,
         selected: state.selected.filter((id) => ids.has(id)),
         annSel: prev.anns.some((a) => a.id === state.annSel) ? state.annSel : null,
       };
@@ -179,6 +184,7 @@ export function reducer(state: State, action: Action): State {
         ...next,
         past: [...state.past, snap(state)],
         future: state.future.slice(1),
+        version: state.version + 1,
         selected: state.selected.filter((id) => ids.has(id)),
         annSel: next.anns.some((a) => a.id === state.annSel) ? state.annSel : null,
       };

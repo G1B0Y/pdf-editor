@@ -98,11 +98,17 @@ export function TopBar(p: Props) {
           </IconButton>
         </div>
 
-        <button type="button" className="btn btn-quiet" onClick={p.onAdd}>
+        <button type="button" className="btn btn-quiet" onClick={p.onAdd} aria-label="Añadir PDF">
           <FilePlus2 size={16} aria-hidden="true" />
           <span className="hide-sm">Añadir PDF</span>
         </button>
-        <button type="button" className="btn btn-primary" onClick={p.onDownload} disabled={p.saving || p.pageCount === 0}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={p.onDownload}
+          disabled={p.saving || p.pageCount === 0}
+          aria-label={p.saving ? "Preparando el PDF" : "Descargar PDF"}
+        >
           <Download size={16} aria-hidden="true" />
           <span className="hide-sm">{p.saving ? "Preparando…" : "Descargar PDF"}</span>
         </button>

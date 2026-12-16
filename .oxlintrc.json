@@ -32,5 +32,15 @@
   "ignorePatterns": [
     "dist",
     "node_modules"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "tests/e2e/**"
+      ],
+      "rules": {
+        "react/rules-of-hooks": "off"
+      }
+    }
   ]
 }

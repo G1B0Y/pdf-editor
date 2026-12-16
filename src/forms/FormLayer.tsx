@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PenLine } from "lucide-react";
 import type { Fields, SourceDoc } from "../store";
 import type { Ann, Box } from "../annotations/types";
@@ -191,7 +191,15 @@ function TextControl({
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-  const commit = () => draft !== value && onChange(draft);
+  // Escape blurs the field to leave it; that blur must not save the text being thrown away.
+  const discarding = useRef(false);
+  const commit = () => {
+    if (discarding.current) {
+      discarding.current = false;
+      return;
+    }
+    if (draft !== value) onChange(draft);
+  };
   const common = {
     className: "fm-input",
     "aria-label": label,
@@ -209,7 +217,17 @@ function TextControl({
     onBlur: commit,
   };
   return w.multiline ? (
-    <textarea {...common} onChange={(e) => setDraft(e.target.value)} />
+    <textarea
+      {...common}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          discarding.current = true;
+          setDraft(value);
+          (e.target as HTMLTextAreaElement).blur();
+        }
+      }}
+    />
   ) : (
     <input
       {...common}
@@ -221,6 +239,7 @@ function TextControl({
           (e.target as HTMLInputElement).blur();
         }
         if (e.key === "Escape") {
+          discarding.current = true;
           setDraft(value);
           (e.target as HTMLInputElement).blur();
         }
@@ -229,6 +248,8 @@ function TextControl({
   );
 }
 
+// Filled values are part of the page picture (they also show inside the page thumbnails,
+// whose names are just "Página N"), so they are drawn as generated content, not text.
 function StaticValue({ w, value }: { w: Widget; value: FieldValue }) {
   switch (w.kind) {
     case "checkbox":
@@ -236,9 +257,11 @@ function StaticValue({ w, value }: { w: Widget; value: FieldValue }) {
       const on = w.kind === "checkbox" ? value === true : value === w.onValue;
       const size = Math.min(w.box.w, w.box.h) * 0.8;
       return on ? (
-        <span className="fm-static fm-static-mark" style={{ fontSize: size }}>
-          {w.kind === "checkbox" ? "✓" : "●"}
-        </span>
+        <span
+          className="fm-static fm-static-mark"
+          data-text={w.kind === "checkbox" ? "✓" : "●"}
+          style={{ fontSize: size }}
+        />
       ) : null;
     }
     case "signature":
@@ -250,9 +273,7 @@ function StaticValue({ w, value }: { w: Widget; value: FieldValue }) {
           ? (w.options.find((o) => o.value === value)?.label ?? String(value))
           : String(value);
       return text ? (
-        <span className="fm-static" data-multiline={w.multiline} style={textStyle(w)}>
-          {text}
-        </span>
+        <span className="fm-static" data-multiline={w.multiline} data-text={text} style={textStyle(w)} />
       ) : null;
     }
   }

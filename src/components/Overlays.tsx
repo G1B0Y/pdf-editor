@@ -55,6 +55,8 @@ export type ToastData = {
   action?: { label: string; run: () => void };
   /** Stays until acted on or closed. */
   sticky?: boolean;
+  /** The history step the action belongs to: the toast goes away once history moves on. */
+  version?: number;
 };
 
 export function Toast({ toast, onDone }: { toast: ToastData | null; onDone: () => void }) {
@@ -138,12 +140,34 @@ type DialogProps = {
 export function Dialog({ open, title, onClose, children, footer, wide }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { mounted, state } = usePresence(open, 150);
+  /** Where focus was before the dialog opened: it goes back there when it closes. */
+  const opener = useRef<HTMLElement | null>(null);
+  /** A body taller than the dialog scrolls, and then it takes focus so the arrow keys scroll it. */
+  const body = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+
+  useEffect(() => {
+    const el = body.current;
+    if (!mounted || !el) return;
+    const check = () => setScrolls(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mounted]);
 
   useEffect(() => {
     const d = ref.current;
-    if (!d) return;
-    if (mounted && !d.open) d.showModal();
-    if (!mounted && d.open) d.close();
+    if (mounted && d && !d.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      d.showModal();
+    }
+    if (!mounted) {
+      // The dialog has faded out and left the page (the rest of the page is no longer inert).
+      const el = opener.current;
+      opener.current = null;
+      if (el?.isConnected) el.focus({ preventScroll: true });
+    }
   }, [mounted]);
 
   if (!mounted) return null;
@@ -161,7 +185,13 @@ export function Dialog({ open, title, onClose, children, footer, wide }: DialogP
         if (e.target === ref.current) onClose();
       }}
     >
-      <div className="dialog-body">
+      <div
+        ref={body}
+        className="dialog-body"
+        tabIndex={scrolls ? 0 : undefined}
+        role={scrolls ? "group" : undefined}
+        aria-labelledby={scrolls ? "dialog-title" : undefined}
+      >
         <h2 id="dialog-title">{title}</h2>
         {children}
       </div>

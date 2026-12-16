@@ -84,6 +84,21 @@ describe("store", () => {
     expect(reducer(start, { type: "undo" })).toBe(start);
   });
 
+  it("an undo tied to a version (the toast's Deshacer) does nothing once something else changed", () => {
+    const start = opened();
+    const removed = run(start, { type: "remove", ids: [start.pages[0].id] });
+    const v = removed.version;
+    // Undo right away: works.
+    expect(run(removed, { type: "undo", ifVersion: v }).pages).toHaveLength(4);
+    // Another edit first: the old toast's undo must not take back the newer edit.
+    const later = run(removed, { type: "rotate", ids: [removed.pages[0].id], delta: 90 });
+    expect(later.version).toBeGreaterThan(v);
+    expect(run(later, { type: "undo", ifVersion: v })).toBe(later);
+    // Undo and redo also move the version on.
+    const undone = run(removed, { type: "undo" });
+    expect(run(undone, { type: "redo" }).version).toBeGreaterThan(undone.version);
+  });
+
   it("keeps at most 100 steps of history", () => {
     let s = opened(1);
     const id = s.pages[0].id;

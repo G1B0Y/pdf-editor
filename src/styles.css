@@ -18,6 +18,8 @@
   --graphite: #535b69;
   --cyan: #0b7a96;
   --cyan-wash: rgb(11 122 150 / 0.07);
+  /* Cyan dark enough for small text on tinted chrome (WCAG AA). */
+  --cyan-ink: #075f75;
   --cyan-bright: #3fb8d4;
   --marker: #f3de45;
   --danger: #b3261e;
@@ -404,6 +406,13 @@ kbd {
   position: absolute;
   inset: -28px;
   pointer-events: none;
+}
+
+/* On a phone the sheet spans the screen: the marks sit closer so they stay on it. */
+@media (max-width: 480px) {
+  .sheet-wrap > .crop {
+    inset: -12px;
+  }
 }
 
 .crop i {
@@ -1572,6 +1581,10 @@ select.fm-input:not([multiple]) {
   align-self: center;
 }
 
+.fm-static::before {
+  content: attr(data-text);
+}
+
 .fm-static[data-multiline="true"] {
   align-self: flex-start;
   white-space: pre-wrap;
@@ -1607,7 +1620,7 @@ select.fm-input:not([multiple]) {
 .pb-text[aria-pressed="true"] {
   background: var(--cyan-wash);
   border-color: rgb(11 122 150 / 0.3);
-  color: var(--cyan);
+  color: var(--cyan-ink);
 }
 
 .pb-cta {
