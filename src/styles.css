@@ -378,10 +378,24 @@ kbd {
 
 .welcome-foot {
   justify-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   max-width: 60ch;
   font-size: var(--t-13);
   color: var(--graphite);
   text-align: center;
+}
+
+.install-btn {
+  animation: install-in var(--motion-300) var(--ease-out);
+}
+
+@keyframes install-in {
+  from {
+    opacity: 0;
+  }
 }
 
 /* Crop marks: an L at each corner, outside the sheet. While a file hovers they
@@ -1594,6 +1608,23 @@ select.fm-input:not([multiple]) {
   background: var(--cyan-wash);
   border-color: rgb(11 122 150 / 0.3);
   color: var(--cyan);
+}
+
+.pb-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--ink);
+  color: #fff;
+}
+
+.pb-cta:hover {
+  background: var(--ink-2);
+}
+
+.pb-cta:disabled {
+  opacity: 0.7;
+  cursor: progress;
 }
 
 .pb-label {

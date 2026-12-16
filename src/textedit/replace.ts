@@ -3,13 +3,14 @@ import { uid } from "../store";
 import type { SourceLine, TextAnn } from "../annotations/types";
 import { baselines } from "../annotations/text";
 import { prepareLocalFont } from "../annotations/fonts";
-import { blockText, getTextLines, lineStyle, type TextBlock, type TextLine } from "./lines";
+import { blockText, getTextLines, lineStyle, toBlocks, type TextBlock, type TextLine } from "./lines";
 
 export type Target = { id: string; lines: TextLine[]; text: string; x0: number; x1: number; leading: number };
 
 /** What a click can pick on a page: single lines, or whole paragraphs. */
-export async function pageTargets(doc: SourceDoc, index: number, scope: "line" | "paragraph"): Promise<Target[]> {
-  const { lines, blocks } = await getTextLines(doc.id, doc.proxy, index);
+export async function pageTargets(doc: SourceDoc, index: number, scope: "line" | "paragraph", ocr?: TextLine[]): Promise<Target[]> {
+  // A scanned page has no text of its own: the lines read by OCR stand in for it.
+  const { lines, blocks } = ocr?.length ? { lines: ocr, blocks: toBlocks(ocr, index, 0.3) } : await getTextLines(doc.id, doc.proxy, index);
   if (scope === "line") return lines.map((l) => ({ id: l.id, lines: [l], text: l.text, x0: l.x0, x1: l.x1, leading: 1.2 }));
   return blocks.map((b: TextBlock) => ({ id: b.id, lines: b.lines, text: blockText(b), x0: b.x0, x1: b.x1, leading: b.leading }));
 }
@@ -45,7 +46,7 @@ function pageImage(doc: SourceDoc, index: number) {
 /** The most common colour around and inside the lines: the paper (or the box) the text sits on. */
 async function backgroundOf(doc: SourceDoc, index: number, lines: SourceLine[]) {
   const ctx = await pageImage(doc, index);
-  if (!ctx) return "#ffffff";
+  if (!ctx) return { bg: "#ffffff", ink: null };
   // Vote by colour (lightly quantised, so anti-aliasing does not split the vote), then average the winners.
   const votes = new Map<number, { n: number; r: number; g: number; b: number }>();
   for (const l of lines) {
@@ -68,11 +69,20 @@ async function backgroundOf(doc: SourceDoc, index: number, lines: SourceLine[]) 
       votes.set(k, v);
     }
   }
-  let best: { n: number; r: number; g: number; b: number } | null = null;
+  type Vote = { n: number; r: number; g: number; b: number };
+  const hex = (v: Vote) => {
+    const ch = (x: number) => Math.round(x / v.n).toString(16).padStart(2, "0");
+    return `#${ch(v.r)}${ch(v.g)}${ch(v.b)}`;
+  };
+  let best: Vote | null = null;
   for (const v of votes.values()) if (!best || v.n > best.n) best = v;
-  if (!best) return "#ffffff";
-  const ch = (v: number) => Math.round(v / best!.n).toString(16).padStart(2, "0");
-  return `#${ch(best.r)}${ch(best.g)}${ch(best.b)}`;
+  if (!best) return { bg: "#ffffff", ink: null };
+  // The ink is the commonest colour clearly apart from the background (for scans, where no text operator says it).
+  const bg = best;
+  const far = (v: Vote) => Math.hypot(v.r / v.n - bg.r / bg.n, v.g / v.n - bg.g / bg.n, v.b / v.n - bg.b / bg.n) > 110;
+  let ink: Vote | null = null;
+  for (const v of votes.values()) if (far(v) && (!ink || v.n > ink.n)) ink = v;
+  return { bg: hex(bg), ink: ink ? hex(ink) : null };
 }
 
 /**
@@ -88,7 +98,7 @@ export async function makeReplacement(
   localFamilies: string[],
 ): Promise<TextAnn> {
   const first = target.lines[0];
-  const [style, bg] = await Promise.all([
+  const [style, { bg, ink }] = await Promise.all([
     lineStyle(doc.id, doc.lib, index, rotate, first, localFamilies),
     backgroundOf(doc, index, target.lines),
   ]);
@@ -108,7 +118,8 @@ export async function makeReplacement(
     size: style.size,
     bold: style.bold,
     italic: style.italic,
-    color: style.color,
+    // No text operator found (a scan): take the colour of the letters from the image.
+    color: style.baseFont ? style.color : (ink ?? style.color),
     leading,
     replace: {
       lines: target.lines.map((l) => ({ id: l.id, x0: l.x0, x1: l.x1, y: l.y, size: l.size })),

@@ -77,7 +77,8 @@ function stripLast({ last: _last, ...l }: TextLine & { last: unknown }): TextLin
   return { ...l, text: l.text.replace(/\s+$/, "") };
 }
 
-function toBlocks(lines: TextLine[], index: number): TextBlock[] {
+/** Groups lines into paragraphs. OCR guesses sizes, so it passes a looser size tolerance. */
+export function toBlocks(lines: TextLine[], index: number, sizeTolerance = 0.12): TextBlock[] {
   const sorted = [...lines].sort((a, b) => a.y - b.y || a.x0 - b.x0);
   const used = new Set<string>();
   const blocks: TextBlock[] = [];
@@ -93,7 +94,7 @@ function toBlocks(lines: TextLine[], index: number): TextBlock[] {
       const d = next.y - prev.y;
       if (d <= 0) continue;
       if (d > prev.size * 1.9) break;
-      const sameSize = Math.abs(next.size - prev.size) < prev.size * 0.12;
+      const sameSize = Math.abs(next.size - prev.size) < prev.size * sizeTolerance;
       const aligned = Math.abs(next.x0 - first.x0) < first.size * 0.6;
       const even = !gap || Math.abs(d - gap) < prev.size * 0.25;
       if (sameSize && aligned && even) {

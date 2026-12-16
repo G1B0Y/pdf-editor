@@ -8,7 +8,7 @@ import { AnnotationLayer, type LayerControl } from "../annotations/AnnotationLay
 import { FormLayer } from "../forms/FormLayer";
 import type { FieldValue } from "../forms/fields";
 import type { Box } from "../annotations/types";
-import type { Fields } from "../store";
+import type { Fields, Ocr } from "../store";
 
 export type FormControl = {
   values: Fields;
@@ -30,6 +30,8 @@ type Props = {
   annsByPage: Map<string, Ann[]>;
   control: LayerControl;
   form: FormControl;
+  /** Lines read by OCR, by "docId:index". */
+  ocr: Ocr;
   fontsReady: boolean;
 };
 
@@ -38,7 +40,7 @@ const EMPTY: Ann[] = [];
 export type DeskHandle = { scrollTo: (id: string) => void };
 
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, fontsReady },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -156,7 +158,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   anns={annsByPage.get(p.id) ?? EMPTY}
                   fontsReady={fontsReady}
                   control={control}
-                  source={{ doc, index: p.index }}
+                  source={{ doc, index: p.index, ocr: ocr[`${p.docId}:${p.index}`] }}
                 />
               </div>
               <figcaption className="page-num">

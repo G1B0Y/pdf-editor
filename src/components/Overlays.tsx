@@ -53,6 +53,8 @@ export type ToastData = {
   message: string;
   tone?: "info" | "error";
   action?: { label: string; run: () => void };
+  /** Stays until acted on or closed. */
+  sticky?: boolean;
 };
 
 export function Toast({ toast, onDone }: { toast: ToastData | null; onDone: () => void }) {
@@ -62,7 +64,7 @@ export function Toast({ toast, onDone }: { toast: ToastData | null; onDone: () =
   const paused = useRef(false);
 
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || toast.sticky) return;
     const ms = toast.tone === "error" ? 9000 : toast.action ? 6000 : 3500;
     let left = ms;
     let start = Date.now();

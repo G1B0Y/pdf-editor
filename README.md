@@ -55,9 +55,24 @@ Si el PDF tiene un formulario, sus campos se marcan en celeste y se rellenan dir
   - **Editable:** el PDF sigue siendo un formulario y se puede cambiar en otros programas.
   - **Fijo:** las respuestas quedan impresas en la página y ya no se pueden modificar.
 
-## Próximas fases
+## Fase 5: PDF escaneados y app instalable
 
-5. App instalable (PWA) y OCR para PDF escaneados.
+### Reconocer texto (OCR)
+
+Cuando abres un PDF escaneado (sus páginas son imágenes), Pliego lo avisa y ofrece **Reconocer texto**. También está en la barra de **Editar texto del PDF** (`E`) cuando la página es una imagen.
+
+- El reconocimiento se hace en tu navegador con [Tesseract](https://github.com/naptha/tesseract.js) y el modelo de español: ninguna página sale de tu equipo.
+- Después puedes cambiar el texto del escaneo como en cualquier PDF: Pliego tapa la línea original con el color del papel y escribe la nueva con un tamaño y un color parecidos.
+- En el PDF descargado, el texto reconocido va invisible sobre la imagen: se puede buscar (`Ctrl F`) y copiar.
+- `Ctrl Z` deshace el reconocimiento.
+
+### App instalable y sin conexión
+
+- En Chrome y Edge, la pantalla de inicio muestra **Instalar Pliego**. Instalada, se abre en su propia ventana y puede abrir archivos PDF desde el explorador de archivos.
+- Funciona sin internet después de la primera visita, también el OCR una vez usado.
+- Cuando hay una versión nueva, Pliego lo avisa y se actualiza al pulsar **Actualizar**.
+
+Para instalarla, la app tiene que estar publicada en una dirección `https` (por ejemplo, GitHub Pages).
 
 ## Desarrollo
 
@@ -77,4 +92,4 @@ npm run build
 
 ## Tecnologías
 
-React + TypeScript + Vite, [pdf.js](https://mozilla.github.io/pdf.js/) para mostrar las páginas, [pdf-lib](https://pdf-lib.js.org/) para escribir el PDF final y [dnd-kit](https://dndkit.com/) para arrastrar. Tipografía: Schibsted Grotesk.
+React + TypeScript + Vite, [pdf.js](https://mozilla.github.io/pdf.js/) para mostrar las páginas, [pdf-lib](https://pdf-lib.js.org/) para escribir el PDF final, [tesseract.js](https://tesseract.projectnaptha.com/) para el OCR (licencia Apache 2.0, servido por la propia app) y [dnd-kit](https://dndkit.com/) para arrastrar. Tipografía: Schibsted Grotesk.

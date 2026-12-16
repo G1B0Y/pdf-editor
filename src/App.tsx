@@ -21,6 +21,9 @@ import { FormValues } from "./forms/context";
 import { formInfo, type FieldValue } from "./forms/fields";
 import type { FormControl } from "./components/Desk";
 import type { Box } from "./annotations/types";
+import { hasNoText, recognizePage } from "./ocr/ocr";
+import type { Ocr } from "./store";
+import { onLaunchFiles, usePwa } from "./lib/pwa";
 import { translate } from "./annotations/geometry";
 import { loadBundledFonts, localFamilies, prepareLocalFont, requestLocalFonts } from "./annotations/fonts";
 
@@ -98,6 +101,10 @@ export default function App() {
   const [sigTarget, setSigTarget] = useState<{ pageId: string; box: Box } | null>(null);
   const [formFields, setFormFields] = useState(0);
   const [highlightFields, setHighlightFields] = useState(true);
+  /** Whether the page being read is a scan without text, for the edit-text bar. */
+  const [currentScanned, setCurrentScanned] = useState(false);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const pwa = usePwa();
   const [flattenForm, setFlattenForm] = useState(() => localStorage.getItem(FLATTEN_KEY) === "1");
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -214,6 +221,7 @@ export default function App() {
         const { bytes, fontFallback, flattenFailed } = await buildPdf(list, docs, state.anns.filter((a) => ids.has(a.pageId)), {
           fields: state.fields,
           flatten: flattenForm,
+          ocr: state.ocr,
         });
         if (flattenFailed) {
           notify({
@@ -246,7 +254,7 @@ export default function App() {
         setSaving(false);
       }
     },
-    [docs, pages, selected, notify, state.anns, state.fields, flattenForm],
+    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, flattenForm],
   );
 
   /* ---------- Page actions ---------- */
@@ -344,6 +352,110 @@ export default function App() {
     },
     [targetPage, sigTarget, pages],
   );
+
+  /* ---------- OCR ---------- */
+
+  const runOcr = useCallback(
+    async (targets: { docId: string; index: number }[]) => {
+      const todo = targets.filter((t) => !state.ocr[`${t.docId}:${t.index}`]);
+      if (!todo.length || ocrRunning) return;
+      setOcrRunning(true);
+      const entries: Ocr = {};
+      let found = 0;
+      try {
+        for (let i = 0; i < todo.length; i++) {
+          const t = todo[i];
+          const label = todo.length === 1 ? "Reconociendo el texto de la página" : `Reconociendo el texto: página ${i + 1} de ${todo.length}`;
+          setBusy(`${label}…`);
+          const lines = await recognizePage(docs[t.docId], t.index, (p) => setBusy(`${label}… ${Math.round(p * 100)} %`));
+          if (lines.length) entries[`${t.docId}:${t.index}`] = lines;
+          found += lines.length;
+        }
+        dispatch({ type: "setOcr", entries });
+        notify(
+          found
+            ? {
+                message: `Texto reconocido: ${found === 1 ? "1 línea" : `${found} líneas`}. Cámbialo con Editar texto (E); en el PDF descargado se podrá buscar y copiar.`,
+              }
+            : { tone: "error", message: "No se encontró texto en la imagen. Prueba con un escaneo más nítido o mejor iluminado." },
+        );
+      } catch {
+        notify({ tone: "error", message: "No se pudo reconocer el texto. Vuelve a intentarlo; si sigue fallando, recarga la página." });
+      } finally {
+        setBusy(null);
+        setOcrRunning(false);
+      }
+    },
+    [docs, notify, ocrRunning, state.ocr],
+  );
+
+  /** Every page of a file that has no text of its own. */
+  const ocrDoc = useCallback(
+    async (docId: string) => {
+      const list = pages.filter((p) => p.docId === docId);
+      const scanned = await Promise.all(list.map((p) => hasNoText(docs[docId], p.index).catch(() => false)));
+      runOcr(list.filter((_, i) => scanned[i]).map((p) => ({ docId, index: p.index })));
+    },
+    [pages, docs, runOcr],
+  );
+  const ocrDocRef = useRef(ocrDoc);
+  ocrDocRef.current = ocrDoc;
+
+  // A file whose first pages have no text is most likely a scan: say what OCR can do for it.
+  const checkedDocs = useRef(new Set<string>());
+  useEffect(() => {
+    for (const d of Object.values(docs)) {
+      if (checkedDocs.current.has(d.id)) continue;
+      checkedDocs.current.add(d.id);
+      const sample = d.sizes.slice(0, 3).map((_, i) => i);
+      Promise.all(sample.map((i) => hasNoText(d, i)))
+        .then((res) => {
+          if (!res.every(Boolean)) return;
+          notify({
+            message: `«${d.name}» parece escaneado: su texto es una imagen. Reconócelo para poder editarlo, buscarlo y copiarlo.`,
+            action: { label: "Reconocer texto", run: () => ocrDocRef.current(d.id) },
+            sticky: true,
+          });
+        })
+        .catch(() => undefined);
+    }
+  }, [docs, notify]);
+
+  const currentRef = pages.find((p) => p.id === current) ?? pages[0];
+  const currentKey = currentRef ? `${currentRef.docId}:${currentRef.index}` : "";
+  useEffect(() => {
+    if (!currentRef) return;
+    let live = true;
+    hasNoText(docs[currentRef.docId], currentRef.index).then(
+      (v) => live && setCurrentScanned(v),
+      () => live && setCurrentScanned(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [currentKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pageOcr =
+    currentScanned && currentRef && !state.ocr[currentKey]
+      ? { running: ocrRunning, run: () => runOcr([{ docId: currentRef.docId, index: currentRef.index }]) }
+      : null;
+
+  /* ---------- Installed app ---------- */
+
+  useEffect(() => {
+    if (!pwa.updateReady) return;
+    notify({
+      message: dirty
+        ? "Hay una versión nueva de Pliego. Al actualizar se recarga la página: descarga antes tus cambios."
+        : "Hay una versión nueva de Pliego.",
+      action: { label: "Actualizar", run: pwa.update },
+      sticky: true,
+    });
+  }, [pwa.updateReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openFilesRef = useRef(openFiles);
+  openFilesRef.current = openFiles;
+  useEffect(() => onLaunchFiles((files) => openFilesRef.current(files)), []);
 
   const formControl = useMemo<FormControl>(
     () => ({
@@ -667,7 +779,7 @@ export default function App() {
   if (!hasDoc) {
     return (
       <>
-        <Welcome dragging={dragging} busy={busy} onPick={pickFiles} />
+        <Welcome dragging={dragging} busy={busy} onPick={pickFiles} onInstall={pwa.canInstall ? pwa.install : undefined} />
         {input}
         {overlays}
       </>
@@ -745,6 +857,7 @@ export default function App() {
               annsByPage={annsByPage}
               control={control}
               form={formControl}
+              ocr={state.ocr}
               fontsReady={fontsReady}
             />
             <FormBar
@@ -764,6 +877,7 @@ export default function App() {
               values={propsValues}
               selected={!!selectedAnn}
               replacing={selectedAnn?.kind === "text" && !!selectedAnn.replace}
+              pageOcr={pageOcr}
               localFonts={localFonts}
               onChange={changeProps}
               onRequestLocalFonts={askLocalFonts}

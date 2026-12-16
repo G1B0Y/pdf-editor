@@ -1,4 +1,4 @@
-import { FileUp } from "lucide-react";
+import { FileUp, MonitorDown } from "lucide-react";
 import { Kbd } from "./IconButton";
 import { modKey } from "../lib/presence";
 
@@ -6,9 +6,11 @@ type Props = {
   dragging: boolean;
   busy: string | null;
   onPick: () => void;
+  /** Offered when the browser can install Pliego as an app. */
+  onInstall?: () => void;
 };
 
-export function Welcome({ dragging, busy, onPick }: Props) {
+export function Welcome({ dragging, busy, onPick, onInstall }: Props) {
   return (
     <main className="welcome" data-dragging={dragging} data-busy={!!busy}>
       <header className="welcome-bar">
@@ -22,8 +24,8 @@ export function Welcome({ dragging, busy, onPick }: Props) {
             {dragging ? "Suéltalo." : "Suelta un PDF sobre la mesa."}
           </h1>
           <p className="sheet-lede">
-            Ordena, gira, une y separa sus páginas. El archivo no sale de este equipo: todo pasa en tu
-            navegador.
+            Ordena sus páginas, anota, firma, rellena formularios y corrige su texto, también en
+            escaneos. El archivo no sale de este equipo: todo pasa en tu navegador.
           </p>
 
           <div className="sheet-actions">
@@ -49,6 +51,12 @@ export function Welcome({ dragging, busy, onPick }: Props) {
 
       <footer className="welcome-foot">
         <p>Puedes soltar varios PDF a la vez: se unen en el orden en que los elijas.</p>
+        {onInstall && (
+          <button type="button" className="btn btn-quiet install-btn" onClick={onInstall}>
+            <MonitorDown size={16} aria-hidden="true" />
+            Instalar Pliego
+          </button>
+        )}
       </footer>
     </main>
   );

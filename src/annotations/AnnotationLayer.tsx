@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import type { Action, SourceDoc } from "../store";
 import { uid } from "../store";
 import { makeReplacement, pageTargets, type Target } from "../textedit/replace";
+import type { TextLine } from "../textedit/lines";
 import type { Ann, Box, TextAnn, Tool, ToolProps } from "./types";
 import { LINE_HEIGHT } from "./types";
 import { arrowHead, bbox, clampBox, coverBox, union, fitTo, resizeBox, simplify, smoothPath, toPageSpace, translate, type Handle } from "./geometry";
@@ -31,7 +32,7 @@ type Props = {
   fontsReady: boolean;
   control?: LayerControl;
   /** Where the page comes from, to read its own text. */
-  source?: { doc: SourceDoc; index: number };
+  source?: { doc: SourceDoc; index: number; ocr?: TextLine[] };
 };
 
 type Drag =
@@ -57,14 +58,14 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
   useEffect(() => {
     if (!editText || !source) return;
     let live = true;
-    pageTargets(source.doc, source.index, scope).then(
+    pageTargets(source.doc, source.index, scope, source.ocr).then(
       (t) => live && setTargets(t),
       () => live && setTargets([]),
     );
     return () => {
       live = false;
     };
-  }, [editText, source?.doc, source?.index, scope]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editText, source?.doc, source?.index, source?.ocr, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Text boxes that stand in for the page's own text, including the one being typed.
   const replacing = useMemo(() => {

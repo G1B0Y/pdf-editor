@@ -1,4 +1,4 @@
-import { Bold, Copy, Italic, RotateCcw, Trash2 } from "lucide-react";
+import { Bold, Copy, Italic, RotateCcw, ScanText, Trash2 } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { canUseLocalFonts, fontLabel, localId } from "./fonts";
 import { FONT_SIZES, INK_COLORS, MARKER_COLORS, WIDTHS, type AnnKind, type ToolProps } from "./types";
@@ -12,6 +12,8 @@ type Props = {
   selected: boolean;
   /** The selection stands in for text of the page: deleting it brings the original back. */
   replacing?: boolean;
+  /** The page being read is a scan without recognised text. */
+  pageOcr?: { running: boolean; run: () => void } | null;
   localFonts: string[];
   onChange: (patch: Partial<ToolProps>) => void;
   onRequestLocalFonts: () => void;
@@ -21,7 +23,7 @@ type Props = {
 
 const LOAD_LOCAL = "__load_local__";
 
-export function PropsBar({ ctx, values, selected, replacing, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate }: Props) {
+export function PropsBar({ ctx, values, selected, replacing, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate }: Props) {
   const { mounted, state } = usePresence(!!ctx);
   if (!mounted || !ctx) return null;
 
@@ -43,7 +45,17 @@ export function PropsBar({ ctx, values, selected, replacing, localFonts, onChang
             Párrafo
           </button>
         </div>
-        <span className="pb-hint">Pulsa un texto de la página para cambiarlo.</span>
+        {pageOcr ? (
+          <>
+            <span className="pb-hint">Esta página es una imagen escaneada.</span>
+            <button type="button" className="pb-text pb-cta" onClick={pageOcr.run} disabled={pageOcr.running}>
+              <ScanText size={16} aria-hidden="true" />
+              {pageOcr.running ? "Reconociendo…" : "Reconocer texto"}
+            </button>
+          </>
+        ) : (
+          <span className="pb-hint">Pulsa un texto de la página para cambiarlo.</span>
+        )}
       </div>
     );
   }
