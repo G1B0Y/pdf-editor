@@ -80,6 +80,7 @@ test.describe("Ordenar páginas", () => {
     await page.mouse.move(from.x + from.width / 2 - 20, from.y + from.height / 2, { steps: 4 });
     await page.mouse.move(to.x + to.width / 3, to.y + to.height / 2, { steps: 12 });
     await page.mouse.up();
+    await app.afterDrop();
     await expect(page.locator(".docstate")).toContainText("con cambios");
     const { bytes } = await app.downloadAll();
     expect(await order(bytes)).toEqual([3, 1, 2]);

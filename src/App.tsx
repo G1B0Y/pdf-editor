@@ -415,7 +415,8 @@ export default function App() {
               }
             : { tone: "error", message: "No se encontró texto en la imagen. Prueba con un escaneo más nítido o mejor iluminado." },
         );
-      } catch {
+      } catch (err) {
+        console.warn("Pliego: text recognition failed", err);
         notify({
           tone: "error",
           message: navigator.onLine

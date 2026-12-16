@@ -225,15 +225,18 @@ test.describe("Anotar", () => {
     await app.open("rotado.pdf");
     await page.keyboard.press("u");
     await app.drag([0.1, 0.1], [0.3, 0.2]);
+    // The centre of the grab area: its padding is a fixed number of screen pixels at any zoom.
     const rel = async () => {
       const a = (await anns(app).first().boundingBox())!;
       const s = (await app.sheet().boundingBox())!;
-      return [(a.x - s.x) / s.width, (a.y - s.y) / s.height].map((v) => Math.round(v * 100) / 100);
+      return [(a.x + a.width / 2 - s.x) / s.width, (a.y + a.height / 2 - s.y) / s.height];
     };
     const start = await rel();
+    expect(start[0]).toBeCloseTo(0.2, 2);
+    expect(start[1]).toBeCloseTo(0.15, 2);
     await page.getByRole("button", { name: "Acercar" }).click();
     await page.getByRole("button", { name: "Acercar" }).click();
-    expect(await rel()).toEqual(start);
+    await expect.poll(async () => (await rel()).map((v, i) => Math.abs(v - start[i]) < 0.003)).toEqual([true, true]);
     await page.keyboard.press("Escape");
     await page.keyboard.press("r");
     const turned = await rel();

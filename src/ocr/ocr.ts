@@ -1,3 +1,4 @@
+import { createWorker, OEM } from "tesseract.js";
 import type { SourceDoc } from "../store";
 import type { TextLine } from "../textedit/lines";
 
@@ -6,17 +7,19 @@ import type { TextLine } from "../textedit/lines";
  * The engine and the Spanish model are served by Pliego (see vite.config.ts): no page leaves the computer.
  */
 
-type TesseractWorker = Awaited<ReturnType<(typeof import("tesseract.js"))["createWorker"]>>;
+type TesseractWorker = Awaited<ReturnType<typeof createWorker>>;
 
 let worker: Promise<TesseractWorker> | null = null;
 let progress: ((p: number) => void) | null = null;
 
 function getWorker() {
   if (!worker) {
-    worker = (async () => {
-      const { createWorker, OEM } = await import("tesseract.js");
+    // tesseract.js itself is small and comes with the app: a dynamic import() that fails once
+    // (offline) stays failed in some browsers until the page reloads.
+    worker = new Promise<TesseractWorker>((resolve, reject) => {
       const base = new URL("ocr/", document.baseURI).href;
-      return createWorker("spa", OEM.LSTM_ONLY, {
+      let ready = false;
+      createWorker("spa", OEM.LSTM_ONLY, {
         workerPath: base + "worker.min.js",
         corePath: base,
         langPath: base,
@@ -24,8 +27,16 @@ function getWorker() {
         logger: (m) => {
           if (m.status === "recognizing text") progress?.(m.progress);
         },
-      });
-    })();
+        // Without a handler, tesseract.js throws its errors into the page, and a language
+        // that fails to download leaves createWorker waiting forever.
+        errorHandler: (e) => {
+          if (!ready) reject(new Error(String(e)));
+        },
+      }).then((w) => {
+        ready = true;
+        resolve(w);
+      }, reject);
+    });
     worker.catch(() => {
       worker = null;
     });

@@ -70,4 +70,18 @@ test.describe("Reconocer texto (OCR)", () => {
     await page.getByRole("toolbar", { name: "Propiedades" }).getByRole("button", { name: "Reconocer texto" }).click();
     await expect(app.toast()).toContainText("Texto reconocido", { timeout: 60_000 });
   });
+
+  for (const part of ["worker.min.js", "tesseract-core", "spa.traineddata"])
+    test(`si falla la descarga de ${part}, avisa enseguida y el reintento funciona`, async ({ app, page, context }) => {
+      app.allowed.push(/Failed to load resource|ERR_INTERNET_DISCONNECTED/);
+      await app.open("escaneado.pdf");
+      const pattern = `**/ocr/${part}*`;
+      await context.route(pattern, (r) => r.abort("internetdisconnected"));
+      await app.toast().getByRole("button", { name: "Reconocer texto" }).click();
+      await expect(app.toast()).toContainText("No se pudo reconocer el texto", { timeout: 15_000 });
+      await context.unroute(pattern);
+      await page.keyboard.press("e");
+      await page.getByRole("toolbar", { name: "Propiedades" }).getByRole("button", { name: "Reconocer texto" }).click();
+      await expect(app.toast()).toContainText("Texto reconocido", { timeout: 60_000 });
+    });
 });

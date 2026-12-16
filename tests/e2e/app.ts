@@ -87,6 +87,14 @@ export class App {
     await this.page.mouse.up();
   }
 
+  /**
+   * After a page is dropped, the drag library swallows clicks for 50 ms (so the drop is not a click).
+   * A page timer set now and running longer always fires after that one: then clicks work again.
+   */
+  async afterDrop() {
+    await this.page.evaluate(() => new Promise((r) => setTimeout(r, 60)));
+  }
+
   async clickAt(f: [number, number], n = 0) {
     const box = (await this.sheet(n).boundingBox())!;
     await this.page.mouse.click(box.x + box.width * f[0], box.y + box.height * f[1]);
@@ -105,11 +113,13 @@ export class App {
 }
 
 export const test = base.extend<{ app: App }>({
-  app: async ({ page }, use) => {
+  app: async ({ page }, use, testInfo) => {
     const errors: string[] = [];
+    const log: string[] = [];
     page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
     page.on("console", (m) => {
       if (m.type() === "error") errors.push(m.text());
+      if (m.type() === "error" || m.type() === "warning") log.push(`${m.type()}: ${m.text()}`);
     });
     // File choosers are only caught once Playwright starts listening, which takes a moment:
     // listening from the start avoids missing the first one.
@@ -117,6 +127,8 @@ export const test = base.extend<{ app: App }>({
     await page.goto("/");
     const app = new App(page, errors);
     await use(app);
+    // When a test fails, the browser's warnings and errors show what went wrong (also in CI logs).
+    if (testInfo.status !== testInfo.expectedStatus && log.length) console.log(`Browser console:\n${log.join("\n")}`);
     const unexpected = errors.filter((e) => !app.allowed.some((r) => r.test(e)));
     expect(unexpected, "errors in the browser console").toEqual([]);
   },
