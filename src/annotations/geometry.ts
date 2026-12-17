@@ -50,6 +50,8 @@ export function translate(a: Ann, dx: number, dy: number): Ann {
       return { ...a, x1: a.x1 + dx, y1: a.y1 + dy, x2: a.x2 + dx, y2: a.y2 + dy };
     case "ink":
       return { ...a, paths: a.paths.map((p) => p.map(([x, y]) => [x + dx, y + dy])) };
+    case "highlight":
+      return { ...a, x: a.x + dx, y: a.y + dy, ...(a.rects && { rects: a.rects.map((r) => ({ ...r, x: r.x + dx, y: r.y + dy })) }) };
     default:
       return { ...a, x: a.x + dx, y: a.y + dy };
   }
@@ -69,6 +71,12 @@ export function fitTo(a: Ann, from: Box, to: Box): Ann {
     case "arrow":
     case "line":
       return { ...a, x1: mapX(a.x1), y1: mapY(a.y1), x2: mapX(a.x2), y2: mapY(a.y2) };
+    case "highlight":
+      return {
+        ...a,
+        ...to,
+        ...(a.rects && { rects: a.rects.map((r) => ({ x: mapX(r.x), y: mapY(r.y), w: r.w * sx, h: r.h * sy })) }),
+      };
     default:
       return { ...a, ...to };
   }

@@ -12,6 +12,8 @@ type Props = {
   selected: boolean;
   /** The selection stands in for text of the page: deleting it brings the original back. */
   replacing?: boolean;
+  /** The selection is highlighted text: it stays on its text, so it is not duplicated. */
+  onPageText?: boolean;
   /** The page being read is a scan without recognised text. */
   pageOcr?: { running: boolean; run: () => void } | null;
   localFonts: string[];
@@ -23,7 +25,7 @@ type Props = {
 
 const LOAD_LOCAL = "__load_local__";
 
-export function PropsBar({ ctx, values, selected, replacing, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate }: Props) {
+export function PropsBar({ ctx, values, selected, replacing, onPageText, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate }: Props) {
   const { mounted, state } = usePresence(!!ctx);
   if (!mounted || !ctx) return null;
 
@@ -133,6 +135,23 @@ export function PropsBar({ ctx, values, selected, replacing, pageOcr, localFonts
         </div>
       )}
 
+      {isMarker && !selected && (
+        <>
+          <span className="pb-sep pb-marker-hint" aria-hidden="true" />
+          {pageOcr ? (
+            <>
+              <span className="pb-hint pb-marker-hint">Para resaltar texto en una página escaneada, primero reconócelo.</span>
+              <button type="button" className="pb-text pb-cta" onClick={pageOcr.run} disabled={pageOcr.running}>
+                <ScanText size={16} aria-hidden="true" />
+                {pageOcr.running ? "Reconociendo…" : "Reconocer texto"}
+              </button>
+            </>
+          ) : (
+            <span className="pb-hint pb-marker-hint">Arrastra sobre el texto o pulsa una palabra.</span>
+          )}
+        </>
+      )}
+
       {hasWidth && (
         <>
           <span className="pb-sep" aria-hidden="true" />
@@ -172,7 +191,7 @@ export function PropsBar({ ctx, values, selected, replacing, pageOcr, localFonts
       {selected && (
         <>
           {(hasColor || hasWidth) && <span className="pb-sep" aria-hidden="true" />}
-          {!replacing && (
+          {!replacing && !onPageText && (
             <button type="button" className="pb-toggle" aria-label="Duplicar" title="Duplicar" onClick={onDuplicate}>
               <Copy size={16} aria-hidden="true" />
             </button>

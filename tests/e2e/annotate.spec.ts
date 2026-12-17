@@ -59,7 +59,8 @@ test.describe("Anotar", () => {
   test("dibuja cada forma con su herramienta", async ({ app, page }) => {
     await app.open("carta.pdf");
     const shapes: Array<[string, [number, number], [number, number]]> = [
-      ["Resaltar", [0.1, 0.1], [0.5, 0.13]],
+      // Away from the text, the highlighter draws a free box.
+      ["Resaltar", [0.65, 0.3], [0.9, 0.33]],
       ["Rectángulo", [0.1, 0.3], [0.3, 0.4]],
       ["Elipse", [0.4, 0.3], [0.6, 0.4]],
       ["Flecha", [0.1, 0.5], [0.4, 0.6]],
@@ -262,5 +263,133 @@ test.describe("Anotar", () => {
     await page.keyboard.press("u");
     await app.drag([0.2, 0.2], [0.6, 0.5]);
     await expect(page.locator(".rail .ann-svg rect, .rail .ann-svg ellipse, .rail .ann-svg path").first()).toBeAttached();
+  });
+
+  test.describe("resaltar el texto", () => {
+    // carta.pdf: a paragraph of four lines from 10.7 % of the page down, then "Segundo párrafo, que ocupa una sola línea."
+    const marks = (app: App) => app.page.locator(".desk .ann-marker .ann-hl");
+
+    test("arrastrar sobre el texto lo resalta línea por línea, y así sale en el PDF", async ({ app, page }) => {
+      await app.open("carta.pdf");
+      await page.keyboard.press("h");
+      const sheet = (await app.sheet().boundingBox())!;
+      await page.mouse.move(sheet.x + sheet.width * 0.125, sheet.y + sheet.height * 0.107);
+      await expect(page.locator(".desk .ann-overlay[data-over-text=true]")).toHaveCount(1);
+      await app.drag([0.125, 0.107], [0.19, 0.1415]);
+      await expect(marks(app)).toHaveCount(3);
+      // Each box sits on its line: as tall as the type, one under the other, inside the paragraph.
+      const boxes = await marks(app).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+      for (const b of boxes) {
+        expect(b.height).toBeGreaterThan(10);
+        expect(b.height).toBeLessThan(24);
+      }
+      expect(boxes[1].top).toBeGreaterThan(boxes[0].top + 10);
+      expect(boxes[2].top).toBeGreaterThan(boxes[1].top + 10);
+      expect(boxes[0].left).toBeGreaterThan(sheet.x + sheet.width * 0.1); // starts at "medio", not at the margin
+      expect(boxes[2].right).toBeLessThan(sheet.x + sheet.width * 0.25); // ends in "pedimos"
+      // The tool stays on; the selection tool shows what was marked.
+      await page.keyboard.press("v");
+      await expect(anns(app)).toHaveCount(3);
+      await expect(anns(app).first()).toHaveAttribute("title", /^medio de la presente .* Le pedim/);
+      const { bytes } = await app.downloadAll();
+      const content = await contentOf(bytes);
+      expect(content.match(/\/\S+ gs\b/g)?.length).toBeGreaterThanOrEqual(3);
+      // The text is still the text: highlighting covers nothing.
+      expect((await pdfTexts(bytes))[0]).toContain("Por medio de la presente");
+    });
+
+    test("un clic en una palabra la resalta entera; lejos del texto, queda un recuadro libre", async ({ app, page }) => {
+      await app.open("carta.pdf");
+      await page.keyboard.press("h");
+      await app.clickAt([0.3, 0.185]);
+      await expect(marks(app)).toHaveCount(1);
+      await page.keyboard.press("v");
+      await expect(anns(app)).toHaveAttribute("title", "una");
+      await page.keyboard.press("h");
+      await app.clickAt([0.7, 0.5]);
+      await expect(marks(app)).toHaveCount(2);
+      await page.keyboard.press("v");
+      await expect(page.locator(".desk .ann-hit:not([data-kind])")).toHaveCount(1);
+    });
+
+    test("el texto resaltado se elige, cambia de color y se borra, pero no se mueve ni se estira", async ({ app, page }) => {
+      await app.open("carta.pdf");
+      await page.keyboard.press("h");
+      await app.clickAt([0.3, 0.185]);
+      await page.keyboard.press("v");
+      const hit = anns(app).first();
+      const before = (await marks(app).first().boundingBox())!;
+      const box = (await hit.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 200, box.y + 120, { steps: 6 });
+      await page.mouse.up();
+      expect((await marks(app).first().boundingBox())!.x).toBeCloseTo(before.x, 0);
+      await expect(page.locator(".desk .ann-handle")).toHaveCount(0);
+      const bar = page.getByRole("toolbar", { name: "Propiedades" });
+      await expect(bar.getByRole("button", { name: "Duplicar" })).toHaveCount(0);
+      await bar.getByRole("radio", { name: "Verde" }).click();
+      await expect(marks(app).first()).toHaveCSS("background-color", "rgb(166, 239, 143)");
+      await page.keyboard.press("Delete");
+      await expect(marks(app)).toHaveCount(0);
+      await page.keyboard.press("Control+z");
+      await expect(marks(app)).toHaveCount(1);
+    });
+
+    test("en una página escaneada se resalta el texto después de reconocerlo", async ({ app, page }) => {
+      await app.open("escaneado.pdf");
+      await page.keyboard.press("h");
+      const bar = page.getByRole("toolbar", { name: "Propiedades" });
+      await expect(bar).toContainText("primero reconócelo");
+      await bar.getByRole("button", { name: "Reconocer texto" }).click();
+      await expect(app.toast()).toContainText("Texto reconocido", { timeout: 60_000 });
+      await expect(bar).toContainText("Arrastra sobre el texto");
+      // Aim at the middle of a line the OCR found.
+      const line = page.locator(".desk .ann-overlay[data-tool]").first();
+      await expect(line).toBeAttached();
+      const sheet = (await app.sheet().boundingBox())!;
+      let marked = false;
+      for (let fy = 0.08; fy < 0.6 && !marked; fy += 0.01) {
+        await page.mouse.move(sheet.x + sheet.width * 0.3, sheet.y + sheet.height * fy);
+        if ((await page.locator(".desk .ann-overlay[data-over-text=true]").count()) > 0) {
+          await page.mouse.click(sheet.x + sheet.width * 0.3, sheet.y + sheet.height * fy);
+          marked = true;
+        }
+      }
+      expect(marked).toBe(true);
+      await expect(marks(app)).toHaveCount(1);
+      await page.keyboard.press("v");
+      await expect(anns(app).first()).toHaveAttribute("title", /[\p{L}\p{N}]{2,}/u);
+    });
+
+    test("resalta texto que corre de lado, y el resaltado gira con la página", async ({ app, page }) => {
+      // rotado.pdf: one line running down the right edge of the page.
+      await app.open("rotado.pdf");
+      await page.keyboard.press("h");
+      await app.drag([0.935, 0.12], [0.935, 0.3]);
+      await expect(marks(app)).toHaveCount(1);
+      let b = (await marks(app).boundingBox())!;
+      expect(b.height).toBeGreaterThan(b.width * 2);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("r");
+      await expect.poll(async () => ((b = (await marks(app).boundingBox())!), b.width > b.height * 2)).toBe(true);
+      await page.keyboard.press("v");
+      await expect(anns(app).first()).toHaveAttribute("title", /gina con/);
+    });
+
+    test("un trazo plano lejos del texto marca la altura de una línea", async ({ app, page }) => {
+      await app.open("carta.pdf");
+      await page.keyboard.press("h");
+      await app.drag([0.6, 0.5], [0.9, 0.5]);
+      const b = (await marks(app).boundingBox())!;
+      expect(b.height).toBeGreaterThan(10);
+    });
+
+    test("las miniaturas muestran el texto resaltado", async ({ app, page }) => {
+      await app.open("carta.pdf");
+      await page.keyboard.press("h");
+      await app.drag([0.125, 0.107], [0.19, 0.1415]);
+      await expect(page.locator(".rail .ann-hl")).toHaveCount(3);
+    });
   });
 });

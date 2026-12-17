@@ -159,6 +159,18 @@ test.describe("En el móvil @mobile", () => {
     expect(bytes.length).toBeGreaterThan(1000);
   });
 
+  test("con el resaltador, tocar una palabra la resalta y nada se desborda", async ({ app, page }) => {
+    await app.open("carta.pdf");
+    await page.getByRole("toolbar", { name: "Herramientas" }).getByRole("button", { name: "Resaltar", exact: true }).tap();
+    await noHorizontalOverflow(page);
+    const s = (await app.sheet().boundingBox())!;
+    // "una" in "Segundo párrafo, que ocupa una sola línea."
+    await page.touchscreen.tap(s.x + s.width * 0.3, s.y + s.height * 0.185);
+    await expect(page.locator(".desk .ann-marker .ann-hl")).toHaveCount(1);
+    const hl = (await page.locator(".desk .ann-marker .ann-hl").boundingBox())!;
+    expect(hl.width).toBeLessThan(s.width * 0.1);
+  });
+
   test("los botones se pueden tocar: miden al menos 24 px", async ({ app, page }) => {
     await app.open("formulario.pdf");
     const small = await page.evaluate(() =>

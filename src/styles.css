@@ -1300,6 +1300,11 @@ kbd {
   cursor: move;
 }
 
+/* Highlighted text stays on its text: it is picked, not moved. */
+.ann-hit[data-kind="marked"] {
+  cursor: pointer;
+}
+
 .ann-sel {
   pointer-events: none;
 }
@@ -1595,6 +1600,12 @@ select.fm-input:not([multiple]) {
   line-height: 1;
 }
 
+@media (max-width: 720px) {
+  .pb-marker-hint {
+    display: none;
+  }
+}
+
 .formbar .pb-hint {
   padding-left: 8px;
 }
@@ -1649,6 +1660,9 @@ select.fm-input:not([multiple]) {
 
 /* Cursor says what a press on the page will do. */
 .desk[data-tool="text"] .ann-overlay {
+  cursor: text;
+}
+.desk[data-tool="highlight"] .ann-overlay[data-over-text="true"] {
   cursor: text;
 }
 .desk[data-tool="highlight"] .ann-overlay,

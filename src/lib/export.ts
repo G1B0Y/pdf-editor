@@ -215,7 +215,8 @@ async function drawAnnotations(
   for (const a of ordered) {
     switch (a.kind) {
       case "highlight":
-        page.drawRectangle({ x: a.x, y: Y(a.y + a.h), width: a.w, height: a.h, color: hex(a.color), blendMode: BlendMode.Multiply });
+        for (const r of a.rects ?? [a])
+          page.drawRectangle({ x: r.x, y: Y(r.y + r.h), width: r.w, height: r.h, color: hex(a.color), blendMode: BlendMode.Multiply });
         break;
       case "rect": {
         const inset = a.fill ? 0 : a.width / 2;

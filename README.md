@@ -19,7 +19,7 @@ En la vista **Leer**, la paleta de la izquierda tiene:
 |---|---|---|
 | Seleccionar | `V` | Mueve, cambia de tamaño, duplica (`Ctrl D`) y borra (`Supr`) anotaciones |
 | Texto nuevo | `T` | Clic para escribir; arrastra para fijar el ancho. Doble clic o `Enter` lo edita |
-| Resaltar | `H` | Marcador translúcido: el texto de abajo sigue viéndose |
+| Resaltar | `H` | Arrastra sobre el texto para resaltarlo línea por línea, o pulsa una palabra. Lejos del texto, marca un recuadro libre |
 | Dibujar | `D` | Trazo a mano alzada |
 | Rectángulo / Elipse | `U` / `O` | Con contorno o relleno (un rectángulo blanco sirve para tapar) |
 | Flecha | `A` | `Shift` la fija en ángulos de 45° |
@@ -27,6 +27,8 @@ En la vista **Leer**, la paleta de la izquierda tiene:
 | Firma | `F` | Dibújala una vez; queda guardada en este navegador |
 
 Todo lo que ves se dibuja igual en el PDF descargado, también en páginas que ya venían giradas.
+
+El resaltador sigue el texto de la página en cualquier dirección, también en páginas giradas. En una página escaneada, primero reconoce su texto (OCR) y después se resalta igual.
 
 ### Fuentes
 

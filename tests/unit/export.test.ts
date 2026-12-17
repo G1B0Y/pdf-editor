@@ -35,6 +35,21 @@ function allKinds(pageId: string): Ann[] {
     { ...base, id: `${pageId}-tm`, kind: "text", x: 40, y: 140, w: 120, text: "Mono con un texto largo que se parte", font: "mono", size: 10, bold: true, italic: true },
     { ...base, id: `${pageId}-tl`, kind: "text", x: 40, y: 200, w: null, text: "Local que falta", font: "local:Fuente Inexistente", size: 10, bold: false, italic: false },
     { ...base, id: `${pageId}-h`, kind: "highlight", x: 30, y: 30, w: 200, h: 20, color: "#ffe14d" },
+    {
+      ...base,
+      id: `${pageId}-hl`,
+      kind: "highlight",
+      x: 30,
+      y: 240,
+      w: 200,
+      h: 38,
+      color: "#a6ef8f",
+      rects: [
+        { x: 30, y: 240, w: 200, h: 18 },
+        { x: 30, y: 260, w: 90, h: 18 },
+      ],
+      text: "dos líneas de texto",
+    },
     { ...base, id: `${pageId}-r`, kind: "rect", x: 300, y: 40, w: 100, h: 60, width: 2, fill: false },
     { ...base, id: `${pageId}-rf`, kind: "rect", x: 300, y: 120, w: 100, h: 60, width: 2, fill: true },
     { ...base, id: `${pageId}-e`, kind: "ellipse", x: 300, y: 200, w: 100, h: 60, width: 4, fill: false },
@@ -86,6 +101,29 @@ describe("buildPdf", () => {
       expect(text).toMatch(/\? y \?\?/);
     });
   }
+
+  it("draws highlighted text as one multiplied box per line, not one box around them all", async () => {
+    const doc = await loadDoc(fixture("carta.pdf"));
+    const page = refs(doc)[0];
+    const H = doc.sizes[0].height;
+    const ann: Ann = {
+      id: "hl", pageId: page.id, kind: "highlight", color: "#ffe14d", x: 60, y: 100, w: 300, h: 40,
+      rects: [{ x: 60, y: 100, w: 300, h: 18 }, { x: 60, y: 122, w: 80, h: 18 }],
+    };
+    const { bytes } = await buildPdf([page], { [doc.id]: doc }, [ann]);
+    const out = await PDFDocument.load(bytes);
+    const { decodePDFRawStream, PDFRawStream, PDFArray } = await import("pdf-lib");
+    const contents = out.getPage(0).node.Contents()!;
+    const streams = contents instanceof PDFArray ? contents.asArray().map((r) => out.context.lookup(r)) : [contents];
+    const ops = streams.map((x) => (x instanceof PDFRawStream ? new TextDecoder("latin1").decode(decodePDFRawStream(x).decode()) : "")).join("\n");
+    expect(ops.match(/\/GS-\S+ gs\b/g)).toHaveLength(2); // pdf-lib names the blend states it adds GS-…
+    // Each line's box where it is on screen, PDF origin at the bottom: 300 wide, then 80.
+    // pdf-lib moves to each box's corner, then draws it from there.
+    expect(ops).toContain(`1 0 0 1 60 ${H - 118} cm`);
+    expect(ops).toContain(`1 0 0 1 60 ${H - 140} cm`);
+    expect(ops).toMatch(/\b300 18 l\b[^]*\b80 18 l\b/);
+    expect(await pageTexts(bytes)).toEqual(await pageTexts(doc.bytes)); // the text itself is untouched
+  });
 
   it("puts annotations where they are on screen, whatever the page's own rotation", async () => {
     const doc = await loadDoc(fixture("rotado.pdf"));

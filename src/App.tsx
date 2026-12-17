@@ -922,6 +922,7 @@ export default function App() {
               values={propsValues}
               selected={!!selectedAnn}
               replacing={selectedAnn?.kind === "text" && !!selectedAnn.replace}
+              onPageText={selectedAnn?.kind === "highlight" && !!selectedAnn.rects}
               pageOcr={pageOcr}
               localFonts={localFonts}
               onChange={changeProps}

@@ -46,7 +46,15 @@ export type ShapeAnn = Base & Box & {
   fill: boolean;
 };
 
-export type MarkerAnn = Base & Box & { kind: "highlight"; color: string };
+export type MarkerAnn = Base &
+  Box & {
+    kind: "highlight";
+    color: string;
+    /** Highlighted text: one box per line, inside the outer box. Absent for a free box drawn where there is no text. */
+    rects?: Box[];
+    /** The words highlighted, when it follows the text. */
+    text?: string;
+  };
 
 export type LineAnn = Base & {
   kind: "arrow" | "line";

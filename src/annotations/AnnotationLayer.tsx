@@ -7,6 +7,7 @@ import type { Ann, Box, TextAnn, Tool, ToolProps } from "./types";
 import { LINE_HEIGHT } from "./types";
 import { arrowHead, bbox, clampBox, coverBox, union, fitTo, resizeBox, simplify, smoothPath, toPageSpace, translate, type Handle } from "./geometry";
 import { cssFont, layoutText, screenMeasure } from "./text";
+import { canvasMeasure, glyphAt, glyphsFromLines, pageGlyphs, rangeRects, rangeText, wordAt, type Glyph } from "./highlightText";
 
 export type LayerControl = {
   tool: Tool;
@@ -37,6 +38,8 @@ type Props = {
 
 type Drag =
   | { mode: "create"; ann: Ann; start: { x: number; y: number } }
+  /** Highlighting the page's own text, from the character pressed on. */
+  | { mode: "mark"; ann: Ann; start: { x: number; y: number }; anchor: number; moved: boolean }
   | { mode: "move"; ann: Ann; start: { x: number; y: number }; moved: boolean }
   | { mode: "resize"; ann: Ann; handle: Handle; start: { x: number; y: number }; box: Box }
   | { mode: "point"; ann: Ann; end: 1 | 2 };
@@ -67,6 +70,22 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     };
   }, [editText, source?.doc, source?.index, source?.ocr, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The page's characters, read once the highlighter is in use: it follows the text, also text read by OCR.
+  const marking = tool === "highlight" && !!control && !!source;
+  const [glyphs, setGlyphs] = useState<Glyph[] | null>(null);
+  const [overText, setOverText] = useState(false);
+  useEffect(() => {
+    if (!marking || !source) return;
+    let live = true;
+    pageGlyphs(source.doc.id, source.doc.proxy, source.index).then(
+      (g) => live && setGlyphs(source.ocr?.length ? [...g, ...glyphsFromLines(source.ocr, canvasMeasure)] : g),
+      () => live && setGlyphs(source.ocr?.length ? glyphsFromLines(source.ocr, canvasMeasure) : []),
+    );
+    return () => {
+      live = false;
+    };
+  }, [marking, source?.doc, source?.index, source?.ocr]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Text boxes that stand in for the page's own text, including the one being typed.
   const replacing = useMemo(() => {
     const list = anns.filter((a): a is TextAnn => a.kind === "text" && !!a.replace);
@@ -78,8 +97,8 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
   // Show the annotation being dragged in its new place, the rest as stored.
   const shown = useMemo(() => {
     let list = anns;
-    if (drag && drag.mode !== "create") list = anns.map((a) => (a.id === drag.ann.id ? drag.ann : a));
-    if (drag?.mode === "create") list = [...anns, drag.ann];
+    if (drag && drag.mode !== "create" && drag.mode !== "mark") list = anns.map((a) => (a.id === drag.ann.id ? drag.ann : a));
+    if (drag?.mode === "create" || drag?.mode === "mark") list = [...anns, drag.ann];
     if (editing) list = list.filter((a) => a.id !== editing.ann.id);
     return list;
   }, [anns, drag, editing]);
@@ -188,6 +207,8 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       }
       e.preventDefault();
       control.dispatch({ type: "selectAnn", id: ann.id });
+      // Highlighted text belongs where the text is: it is selected, not moved.
+      if (ann.kind === "highlight" && ann.rects) return;
       ref.current!.setPointerCapture(e.pointerId);
       if (handle === "p1" || handle === "p2") setDrag({ mode: "point", ann, end: handle === "p1" ? 1 : 2 });
       else if (handle) setDrag({ mode: "resize", ann, handle, start: p, box: boxOf(ann) });
@@ -199,6 +220,13 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     ref.current!.setPointerCapture(e.pointerId);
     const { props } = control;
     const base = { id: uid("a"), pageId };
+    // On text, the highlighter marks characters; away from it, it draws a free box.
+    const anchor = tool === "highlight" && glyphs ? glyphAt(glyphs, p.x, p.y, true) : -1;
+    if (anchor >= 0 && glyphs) {
+      const ann = marked({ ...base, kind: "highlight", x: 0, y: 0, w: 0, h: 0, color: props.marker }, glyphs, anchor, anchor);
+      setDrag({ mode: "mark", ann, start: p, anchor, moved: false });
+      return;
+    }
     let ann: Ann | null = null;
     switch (tool) {
       case "rect":
@@ -234,8 +262,23 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
   }
 
   function onPointerMove(e: RPointerEvent<HTMLDivElement>) {
-    if (!drag) return;
+    if (!drag) {
+      // The cursor says whether a press will mark text or draw a box.
+      if (marking && glyphs) {
+        const p = point(e);
+        const over = glyphAt(glyphs, p.x, p.y, true) >= 0;
+        if (over !== overText) setOverText(over);
+      }
+      return;
+    }
     const p = point(e);
+    if (drag.mode === "mark") {
+      if (!glyphs || drag.ann.kind !== "highlight") return;
+      if (!drag.moved && Math.hypot(p.x - drag.start.x, p.y - drag.start.y) * scale < 3) return;
+      const end = glyphAt(glyphs, p.x, p.y);
+      setDrag({ ...drag, moved: true, ann: marked(drag.ann, glyphs, drag.anchor, end) });
+      return;
+    }
     if (drag.mode === "create") {
       const a = drag.ann;
       const s = drag.start;
@@ -265,6 +308,8 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
           h = Math.sign(h || 1) * m;
         }
         next = { ...a, x: Math.min(s.x, s.x + w), y: Math.min(s.y, s.y + h), w: Math.abs(w), h: Math.abs(h) } as Ann;
+        // A flat stroke of the highlighter marks a line's height, as a real marker would.
+        if (next.kind === "highlight" && next.h * scale < 6) next = { ...next, y: s.y - 7, h: 14 };
       }
       setDrag({ ...drag, ann: next });
     } else if (drag.mode === "move") {
@@ -294,6 +339,13 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     if (!drag || !control) return;
     const d = drag;
     setDrag(null);
+    if (d.mode === "mark") {
+      if (d.ann.kind !== "highlight" || !glyphs) return;
+      // A click without dragging marks the word under it.
+      const ann = d.moved ? d.ann : marked(d.ann, glyphs, ...wordAt(glyphs, d.anchor));
+      if (ann.kind === "highlight" && ann.rects?.length) control.dispatch({ type: "addAnn", ann });
+      return;
+    }
     if (d.mode === "create") {
       const a = d.ann;
       if (a.kind === "text") {
@@ -356,7 +408,13 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       <div className="ann-overlay ann-marker" style={{ width: W, height: H, transform }} aria-hidden="true">
         {highlights.map((a) =>
           a.kind === "highlight" ? (
-            <div key={a.id} className="ann-hl" style={{ left: a.x, top: a.y, width: a.w, height: a.h, background: a.color }} />
+            a.rects ? (
+              a.rects.map((r, i) => (
+                <div key={a.id + i} className="ann-hl" style={{ left: r.x, top: r.y, width: r.w, height: r.h, background: a.color }} />
+              ))
+            ) : (
+              <div key={a.id} className="ann-hl" style={{ left: a.x, top: a.y, width: a.w, height: a.h, background: a.color }} />
+            )
           ) : null,
         )}
       </div>
@@ -365,6 +423,7 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       ref={ref}
       className="ann-overlay"
       data-tool={interactive ? tool : undefined}
+      data-over-text={marking && overText}
       data-interactive={interactive}
       style={{ width: W, height: H, transform }}
       onPointerDown={onPointerDown}
@@ -472,8 +531,20 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       {interactive && (tool === "select" || editText) && (
         <div className="ann-hits">
           {(editText ? shown.filter((a) => a.kind === "text" && a.replace) : shown).map((a) => {
-            const b = hitOf(a);
             const pad = 4 / scale;
+            // Highlighted text is picked on its lines, not on the whole area they span.
+            if (a.kind === "highlight" && a.rects)
+              return a.rects.map((r, i) => (
+                <div
+                  key={a.id + i}
+                  data-ann={a.id}
+                  className="ann-hit"
+                  data-kind="marked"
+                  title={a.text}
+                  style={{ left: r.x - pad, top: r.y - pad, width: r.w + pad * 2, height: r.h + pad * 2 }}
+                />
+              ));
+            const b = hitOf(a);
             return (
               <div
                 key={a.id}
@@ -504,6 +575,14 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
   );
 }
 
+/** A highlight over the characters from i to j: a box per line, and the outer box around them. */
+function marked(a: Ann, glyphs: Glyph[], i: number, j: number): Ann {
+  if (a.kind !== "highlight") return a;
+  const rects = rangeRects(glyphs, i, j);
+  if (!rects.length) return { ...a, rects: [] };
+  return { ...a, ...union(rects), rects, text: rangeText(glyphs, i, j) };
+}
+
 function Selection({ ann, box, hs, line, dragging }: { ann: Ann; box: Box; hs: number; line: number; dragging: boolean }) {
   if (ann.kind === "arrow" || ann.kind === "line") {
     return (
@@ -515,6 +594,16 @@ function Selection({ ann, box, hs, line, dragging }: { ann: Ann; box: Box; hs: n
           ] as const
         ).map(([h, x, y]) => (
           <span key={h} data-handle={h} className="ann-handle" style={{ left: x - hs / 2, top: y - hs / 2, width: hs, height: hs, borderWidth: line }} />
+        ))}
+      </div>
+    );
+  }
+  if (ann.kind === "highlight" && ann.rects) {
+    // It follows the text: no handles, a frame around each line.
+    return (
+      <div className="ann-sel" data-dragging={dragging}>
+        {ann.rects.map((r, i) => (
+          <span key={i} className="ann-frame" style={{ left: r.x, top: r.y, width: r.w, height: r.h, outlineWidth: line }} />
         ))}
       </div>
     );
