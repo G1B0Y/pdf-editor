@@ -4,7 +4,7 @@ import { displaySize } from "../lib/pdf";
 import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
 import type { Ann } from "../annotations/types";
-import { AnnotationLayer, type LayerControl } from "../annotations/AnnotationLayer";
+import { AnnotationLayer, type LayerControl, type SearchMark } from "../annotations/AnnotationLayer";
 import { FormLayer } from "../forms/FormLayer";
 import type { FieldValue } from "../forms/fields";
 import type { Box } from "../annotations/types";
@@ -33,6 +33,8 @@ type Props = {
   /** Lines read by OCR, by "docId:index". */
   ocr: Ocr;
   fontsReady: boolean;
+  /** Words found by the search, by page. */
+  hits: Map<string, SearchMark[]>;
 };
 
 const EMPTY: Ann[] = [];
@@ -40,7 +42,7 @@ const EMPTY: Ann[] = [];
 export type DeskHandle = { scrollTo: (id: string) => void };
 
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -108,7 +110,9 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
     <div
       className="desk desk-read"
       ref={scroller}
-      tabIndex={-1}
+      // In the tab order, so the pages can be scrolled from the keyboard.
+      tabIndex={0}
+      role="region"
       aria-label="Vista de lectura"
       data-tool={control.tool}
       onPointerDown={(e) => {
@@ -160,6 +164,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   fontsReady={fontsReady}
                   control={control}
                   source={{ doc, index: p.index, ocr: ocr[`${p.docId}:${p.index}`] }}
+                  searchHits={hits.get(p.id)}
                 />
               </div>
               <figcaption className="page-num">

@@ -1,21 +1,40 @@
-import { ArrowUpRight, TextCursorInput, Circle, Highlighter, ImagePlus, MousePointer2, PenLine, Signature, Square, Type } from "lucide-react";
+import {
+  ArrowUpRight,
+  Circle,
+  Highlighter,
+  ImagePlus,
+  MessageSquareText,
+  MousePointer2,
+  PenLine,
+  Signature,
+  Square,
+  Stamp,
+  Strikethrough,
+  TextCursorInput,
+  Type,
+  Underline,
+} from "lucide-react";
 import type { Tool } from "./types";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }> = [
   { tool: "select", label: "Seleccionar", key: "V", Icon: MousePointer2 },
   { tool: "edittext", label: "Editar texto del PDF", key: "E", Icon: TextCursorInput },
-  { tool: "text", label: "Texto", key: "T", Icon: Type },
   { tool: "highlight", label: "Resaltar", key: "H", Icon: Highlighter },
+  { tool: "underline", label: "Subrayar", key: "S", Icon: Underline },
+  { tool: "strike", label: "Tachar", key: "X", Icon: Strikethrough },
+  { tool: "text", label: "Texto", key: "T", Icon: Type },
+  { tool: "note", label: "Nota", key: "N", Icon: MessageSquareText },
   { tool: "ink", label: "Dibujar", key: "D", Icon: PenLine },
   { tool: "rect", label: "Rectángulo", key: "U", Icon: Square },
   { tool: "ellipse", label: "Elipse", key: "O", Icon: Circle },
   { tool: "arrow", label: "Flecha", key: "A", Icon: ArrowUpRight },
   { tool: "image", label: "Imagen", key: "I", Icon: ImagePlus },
   { tool: "signature", label: "Firma", key: "F", Icon: Signature },
+  { tool: "stamp", label: "Sello", key: "L", Icon: Stamp },
 ];
 
-/** Groups: pointer, the page's own text, writing, shapes, things you bring in. */
-const GROUP_ENDS = new Set<Tool>(["select", "edittext", "ink", "arrow"]);
+/** Groups: pointer, the page's own text, marks on the text, writing, shapes, things you bring in. */
+const GROUP_ENDS = new Set<Tool>(["select", "edittext", "strike", "ink", "arrow"]);
 
 export function ToolPalette({ tool, onTool }: { tool: Tool; onTool: (t: Tool) => void }) {
   return (

@@ -56,6 +56,10 @@ function allKinds(pageId: string): Ann[] {
     { ...base, id: `${pageId}-a`, kind: "arrow", x1: 300, y1: 300, x2: 400, y2: 350, width: 2 },
     { ...base, id: `${pageId}-i`, kind: "ink", width: 2, paths: [[[50, 300], [60, 310], [80, 305], [90, 330]], [[100, 300]]] },
     { ...base, id: `${pageId}-img`, kind: "image", x: 50, y: 400, w: 40, h: 40, src: PNG, mime: "image/png" },
+    { ...base, id: `${pageId}-u`, kind: "underline", x: 30, y: 460, w: 100, h: 18, rects: [{ x: 30, y: 460, w: 100, h: 18 }], text: "subrayado" },
+    { ...base, id: `${pageId}-s`, kind: "strike", x: 30, y: 480, w: 18, h: 100, rects: [{ x: 30, y: 480, w: 18, h: 100 }], text: "tachado", dir: [0, 1] },
+    { ...base, id: `${pageId}-st`, kind: "stamp", x: 200, y: 460, w: 140, h: 46, label: "Revisión ñ €", date: "18 dic 2026", color: "#1d4ed8" },
+    { ...base, id: `${pageId}-n`, kind: "note", x: 400, y: 460, text: "Comentario: ñandú «sí» 😀", author: "Ana Pérez", date: "2026-12-18T15:04:05Z", color: "#f5c400", quote: "texto" },
   ] as Ann[];
 }
 
@@ -123,6 +127,74 @@ describe("buildPdf", () => {
     expect(ops).toContain(`1 0 0 1 60 ${H - 140} cm`);
     expect(ops).toMatch(/\b300 18 l\b[^]*\b80 18 l\b/);
     expect(await pageTexts(bytes)).toEqual(await pageTexts(doc.bytes)); // the text itself is untouched
+  });
+
+  it("writes notes as real PDF comments, with their text, author, date and icon", async () => {
+    const doc = await loadDoc(fixture("carta.pdf"));
+    const page = refs(doc)[0];
+    const H = doc.sizes[0].height;
+    const note: Ann = { id: "n", pageId: page.id, kind: "note", x: 100, y: 50, text: "Revisar «esto», ñandú", author: "Ana Pérez", date: "2026-12-18T15:04:05Z", color: "#2f80ed", quote: "una frase" };
+    const { bytes } = await buildPdf([page], { [doc.id]: doc }, [note]);
+    const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+    const annots = await (await pdf.getPage(1)).getAnnotations();
+    const a = annots.find((x) => x.subtype === "Text")!;
+    expect(a.contentsObj.str).toBe("Revisar «esto», ñandú");
+    expect(a.titleObj.str).toBe("Ana Pérez");
+    expect(a.modificationDate).toBe("D:20261218150405Z");
+    expect(a.hasAppearance).toBe(true);
+    expect(a.rect.map((v: number) => Math.round(v))).toEqual([100, Math.round(H - 50 - 20), 120, Math.round(H - 50)]);
+    await pdf.loadingTask.destroy();
+  });
+
+  it("keeps a note where it is on a turned page, with its icon upright as seen", async () => {
+    const doc = await loadDoc(fixture("rotado.pdf"));
+    const page = refs(doc)[0]; // /Rotate 90: seen as landscape
+    const note: Ann = { id: "n", pageId: page.id, kind: "note", x: 30, y: 40, text: "esquina", author: "", date: "x", color: "#f5c400" };
+    const { bytes } = await buildPdf([page], { [doc.id]: doc }, [note]);
+    const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+    const p = await pdf.getPage(1);
+    const vp = p.getViewport({ scale: 1 });
+    const [a] = (await p.getAnnotations()).filter((x) => x.subtype === "Text");
+    expect(a.titleObj.str).toBe(""); // no author, no invented date
+    expect(a.modificationDate).toBeNull();
+    const [x0, y0] = vp.convertToViewportPoint(a.rect[0], a.rect[1]);
+    const [x1, y1] = vp.convertToViewportPoint(a.rect[2], a.rect[3]);
+    expect(Math.min(x0, x1)).toBeCloseTo(30, 0);
+    expect(Math.min(y0, y1)).toBeCloseTo(40, 0);
+    expect(Math.abs(x1 - x0)).toBeCloseTo(20, 0);
+    const out = await PDFDocument.load(bytes);
+    const { PDFDict, PDFName, PDFArray } = await import("pdf-lib");
+    const dict = out.context.lookup(out.getPage(0).node.Annots()!.get(0)) as InstanceType<typeof PDFDict>;
+    const ap = out.context.lookup((dict.get(PDFName.of("AP")) as InstanceType<typeof PDFDict>).get(PDFName.of("N")));
+    const m = ((ap as unknown as { dict: InstanceType<typeof PDFDict> }).dict.get(PDFName.of("Matrix")) as InstanceType<typeof PDFArray>).asArray().map(String);
+    expect(m).toEqual(["0", "1", "-1", "0", "0", "0"]); // turned with the page, so it reads upright
+    await pdf.loadingTask.destroy();
+  });
+
+  it("draws underlines, strike-throughs and stamps as lines and text on the page", async () => {
+    const doc = await loadDoc(fixture("carta.pdf"));
+    const page = refs(doc)[0];
+    const anns: Ann[] = [
+      { id: "u", pageId: page.id, kind: "underline", color: "#000000", x: 60, y: 100, w: 300, h: 20, rects: [{ x: 60, y: 100, w: 300, h: 20 }], text: "x" },
+      { id: "s", pageId: page.id, kind: "stamp", label: "Pagado", date: "18 dic 2026", color: "#2e7d32", x: 300, y: 400, w: 150, h: 46 },
+    ];
+    const { bytes } = await buildPdf([page], { [doc.id]: doc }, anns);
+    const texts = (await pageTexts(bytes))[0];
+    expect(texts).toContain("PAGADO");
+    expect(texts).toContain("18 dic 2026");
+    expect(texts).toContain("Por medio de la presente");
+    const out = await PDFDocument.load(bytes);
+    const { decodePDFRawStream, PDFRawStream, PDFArray } = await import("pdf-lib");
+    const contents = out.getPage(0).node.Contents()!;
+    const streams = contents instanceof PDFArray ? contents.asArray().map((r) => out.context.lookup(r)) : [contents];
+    const ops = streams.map((x) => (x instanceof PDFRawStream ? new TextDecoder("latin1").decode(decodePDFRawStream(x).decode()) : "")).join("\n");
+    const H = doc.sizes[0].height;
+    const y = H - (100 + 20 * 0.84);
+    // The underline: a line from the start of the text to its end, 0.84 of the way down the letters.
+    const line = ops.match(/\b60 ([\d.]+) m\s+360 ([\d.]+) l/);
+    expect(line).not.toBeNull();
+    expect(Number(line![1])).toBeCloseTo(y, 2);
+    expect(Number(line![2])).toBeCloseTo(y, 2);
   });
 
   it("puts annotations where they are on screen, whatever the page's own rotation", async () => {

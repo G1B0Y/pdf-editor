@@ -2,6 +2,9 @@ import {
   BlendMode,
   LineCapStyle,
   PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFString,
   type PDFFont,
   type PDFImage,
   type PDFPage,
@@ -21,13 +24,14 @@ import {
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
-import type { Ann, Box, TextAnn } from "../annotations/types";
+import { NOTE_SIZE, type Ann, type Box, type NoteAnn, type TextAnn } from "../annotations/types";
 import { eraseText } from "../textedit/pdfPage";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
 import { displaySize } from "./pdf";
-import { arrowHead, coverBox, smoothPath } from "../annotations/geometry";
+import { STRIKE_AT, UNDERLINE_AT, arrowHead, coverBox, markLine, smoothPath } from "../annotations/geometry";
+import { stampFrame, stampLayout } from "../annotations/stamps";
 import { fontBytes } from "../annotations/fonts";
 import { baselines, wrapText } from "../annotations/text";
 
@@ -267,6 +271,38 @@ async function drawAnnotations(
         page.drawImage(img, { x: a.x, y: Y(a.y + a.h), width: a.w, height: a.h });
         break;
       }
+      case "underline":
+      case "strike":
+        for (const r of a.rects ?? [a]) {
+          const l = markLine(r, a.dir, a.kind === "underline" ? UNDERLINE_AT : STRIKE_AT);
+          page.drawLine({ start: { x: l.x1, y: Y(l.y1) }, end: { x: l.x2, y: Y(l.y2) }, thickness: l.thickness, color: hex(a.color) });
+        }
+        break;
+      case "stamp": {
+        const l = stampLayout(a);
+        const font = await load.getFont({ font: "sans", bold: true, italic: false } as TextAnn);
+        const chars = new Set(font.getCharacterSet());
+        const safe = (t: string) => [...t].map((ch) => (chars.has(ch.codePointAt(0)!) ? ch : "?")).join("");
+        const color = hex(a.color);
+        page.drawSvgPath(stampFrame(a), { x: 0, y: H, borderColor: color, borderWidth: l.border, borderOpacity: STAMP_OPACITY });
+        const centred = (t: string, size: number, baseline: number) => {
+          const text = safe(t);
+          page.drawText(text, {
+            x: a.x + (a.w - font.widthOfTextAtSize(text, size)) / 2,
+            y: Y(a.y + baseline),
+            size,
+            font,
+            color,
+            opacity: STAMP_OPACITY,
+          });
+        };
+        centred(a.label.toUpperCase(), l.label, l.labelBaseline);
+        if (a.date) centred(a.date, l.date, l.dateBaseline);
+        break;
+      }
+      case "note":
+        addNote(page, a, (x, y) => apply(m[((rotate % 360) + 360) % 360], x, Y(y)));
+        break;
       case "text": {
         const font = await load.getFont(a);
         const chars = new Set(font.getCharacterSet());
@@ -284,6 +320,84 @@ async function drawAnnotations(
   }
 
   page.pushOperators(popGraphicsState());
+}
+
+const STAMP_OPACITY = 0.92;
+
+type Matrix = [number, number, number, number, number, number];
+
+function apply([a, b, c, d, e, f]: Matrix, x: number, y: number): [number, number] {
+  return [a * x + c * y + e, b * x + d * y + f];
+}
+
+/** Two digits for PDF dates. */
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A date as PDFs write it: D:YYYYMMDDHHmmSSZ. */
+export function pdfDate(iso: string) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return undefined;
+  return `D:${d.getUTCFullYear()}${two(d.getUTCMonth() + 1)}${two(d.getUTCDate())}${two(d.getUTCHours())}${two(d.getUTCMinutes())}${two(d.getUTCSeconds())}Z`;
+}
+
+/**
+ * A note becomes a real PDF comment (a /Text annotation): other readers list it with their comments
+ * and open its text in a pop-up. It carries the icon drawn on screen, upright on the page as seen.
+ */
+function addNote(page: PDFPage, a: NoteAnn, toPdf: (x: number, y: number) => [number, number]) {
+  const ctx = page.doc.context;
+  const corners = [
+    toPdf(a.x, a.y),
+    toPdf(a.x + NOTE_SIZE, a.y),
+    toPdf(a.x, a.y + NOTE_SIZE),
+    toPdf(a.x + NOTE_SIZE, a.y + NOTE_SIZE),
+  ];
+  const xs = corners.map((c) => c[0]);
+  const ys = corners.map((c) => c[1]);
+  const rect = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  // The rotation that takes the icon from page space (as seen) to the PDF page: its direction vectors.
+  const [ox, oy] = toPdf(0, 0);
+  const [rx, ry] = toPdf(1, 0);
+  const [dx, dy] = toPdf(0, -1);
+  const matrix = [rx - ox, ry - oy, dx - ox, dy - oy, 0, 0];
+
+  const n = parseInt(a.color.slice(1), 16);
+  const fill = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => (v / 255).toFixed(3)).join(" ");
+  // The same sheet with a folded corner and three lines as on screen, in a 20 × 20 box with y up.
+  const icon = [
+    `${fill} rg`,
+    "3 17.5 m 17 17.5 l 18 17.5 18 16.5 18 16.5 c 18 7 l 13 2 l 3 2 l 2 2 2 3 2 3 c 2 16.5 l 2 17.5 3 17.5 3 17.5 c f",
+    "0.4 0.4 0.4 RG 1 w",
+    "13 2 m 13 6 l 13 6.5 13.5 7 14 7 c 18 7 l S",
+    "0.3 0.3 0.3 RG 1.2 w 1 J",
+    "5.5 13 m 14.5 13 l S 5.5 10 m 14.5 10 l S 5.5 7 m 10.5 7 l S",
+  ].join("\n");
+  const ap = ctx.register(
+    ctx.stream(icon, {
+      Type: "XObject",
+      Subtype: "Form",
+      BBox: [0, 0, 20, 20],
+      Matrix: matrix,
+      Resources: {},
+    }),
+  );
+  const dict = ctx.obj({
+    Type: "Annot",
+    Subtype: "Text",
+    Rect: rect,
+    Name: "Comment",
+    // Printed with the page.
+    F: 4,
+    C: [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255),
+    AP: { N: ap },
+    Open: false,
+  });
+  dict.set(PDFName.of("Contents"), PDFHexString.fromText(a.text));
+  if (a.author) dict.set(PDFName.of("T"), PDFHexString.fromText(a.author));
+  const when = pdfDate(a.date);
+  if (when) dict.set(PDFName.of("M"), PDFString.of(when));
+  if (a.quote) dict.set(PDFName.of("Subj"), PDFHexString.fromText(a.quote));
+  page.node.addAnnot(ctx.register(dict));
 }
 
 export function stripExt(name: string) {

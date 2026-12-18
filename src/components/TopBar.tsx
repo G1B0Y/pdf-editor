@@ -1,4 +1,4 @@
-import { Download, FilePlus2, Keyboard, LayoutGrid, Minus, Plus, Redo2, Rows3, Undo2, X } from "lucide-react";
+import { Download, FilePlus2, Keyboard, LayoutGrid, MessageSquareText, Minus, Plus, Redo2, Rows3, Search, Undo2, X } from "lucide-react";
 import { IconButton } from "./IconButton";
 import { Wordmark } from "./Welcome";
 import { modKey } from "../lib/presence";
@@ -24,6 +24,10 @@ type Props = {
   onDownload: () => void;
   onClose: () => void;
   onShortcuts: () => void;
+  searching: boolean;
+  onSearch: () => void;
+  comments: { open: boolean; count: number };
+  onComments: () => void;
 };
 
 export function TopBar(p: Props) {
@@ -74,6 +78,27 @@ export function TopBar(p: Props) {
             <Redo2 size={18} aria-hidden="true" />
           </IconButton>
         </div>
+
+        {p.view === "read" && (
+          <div className="group">
+            <IconButton label="Buscar" shortcut={[modKey, "F"]} onClick={p.onSearch} aria-pressed={p.searching}>
+              <Search size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              label={p.comments.count ? `Comentarios (${p.comments.count})` : "Comentarios"}
+              onClick={p.onComments}
+              aria-pressed={p.comments.open}
+              className="has-count"
+            >
+              <MessageSquareText size={18} aria-hidden="true" />
+              {p.comments.count > 0 && (
+                <span className="count-badge" aria-hidden="true">
+                  {p.comments.count > 99 ? "99+" : p.comments.count}
+                </span>
+              )}
+            </IconButton>
+          </div>
+        )}
 
         {p.view === "read" && (
           <div className="group zoom">

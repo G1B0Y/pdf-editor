@@ -845,6 +845,11 @@ kbd {
 
 /* ---------- Desk (reading) ---------- */
 
+.desk:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -3px;
+}
+
 .desk {
   position: relative;
   flex: 1;
@@ -1444,6 +1449,10 @@ kbd {
 .ann-overlay[data-interactive="true"][data-tool="select"] {
   pointer-events: none;
 }
+/* …except over the page's own text, where a press chooses it. */
+.ann-overlay[data-interactive="true"][data-tool="select"][data-over-text="true"] {
+  pointer-events: auto;
+}
 
 /* ---------- Form fields ---------- */
 
@@ -1611,6 +1620,9 @@ select.fm-input:not([multiple]) {
 }
 
 .pb-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 32px;
   padding: 0 10px;
   border: 1px solid transparent;
@@ -1662,15 +1674,18 @@ select.fm-input:not([multiple]) {
 .desk[data-tool="text"] .ann-overlay {
   cursor: text;
 }
-.desk[data-tool="highlight"] .ann-overlay[data-over-text="true"] {
-  cursor: text;
-}
 .desk[data-tool="highlight"] .ann-overlay,
+.desk[data-tool="note"] .ann-overlay,
+.desk[data-tool="stamp"] .ann-overlay,
 .desk[data-tool="rect"] .ann-overlay,
 .desk[data-tool="ellipse"] .ann-overlay,
 .desk[data-tool="arrow"] .ann-overlay,
 .desk[data-tool="ink"] .ann-overlay {
   cursor: crosshair;
+}
+/* Over the page's text, a press chooses or marks it. */
+.desk .ann-overlay[data-over-text="true"] {
+  cursor: text;
 }
 
 /* ---------- Tool palette ---------- */
@@ -1780,6 +1795,20 @@ select.fm-input:not([multiple]) {
   font-size: var(--t-13);
   appearance: none;
   text-overflow: ellipsis;
+}
+
+.propsbar .pb-input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  font-size: var(--t-13);
+}
+
+.propsbar .pb-input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
 }
 
 .propsbar select:hover {
@@ -2183,4 +2212,327 @@ select.fm-input:not([multiple]) {
 
 .dialog .pw-hint {
   font-size: var(--t-13);
+}
+
+/* ---------- Text chosen, words found, notes and stamps on the page ---------- */
+
+.ann-textsel,
+.ann-found {
+  pointer-events: none;
+}
+
+.ann-sel-text,
+.search-hit {
+  position: absolute;
+}
+
+/* A reader's selection: the text under it stays readable. */
+.ann-textsel {
+  mix-blend-mode: multiply;
+}
+.ann-sel-text {
+  background: rgb(63 184 212 / 0.38);
+}
+
+.ann-found {
+  mix-blend-mode: multiply;
+}
+.search-hit {
+  border-radius: 1px;
+  background: rgb(255 190 60 / 0.45);
+}
+.search-hit[data-current="true"] {
+  background: rgb(255 140 30 / 0.65);
+  box-shadow: 0 0 0 1.5px #c2410c;
+}
+
+.ann-note {
+  position: absolute;
+  filter: drop-shadow(0 1px 1px rgb(26 34 56 / 0.35));
+  pointer-events: none;
+}
+.ann-note svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ann-note[data-empty="true"] {
+  opacity: 0.7;
+}
+
+.ann-stamp {
+  opacity: 0.92;
+}
+
+/* ---------- Count on a top bar button ---------- */
+
+.icon-btn.has-count {
+  position: relative;
+}
+.count-badge {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--cyan-ink);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ---------- Search ---------- */
+
+.searchbar {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 17;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-surface);
+  background: var(--chrome);
+  box-shadow: var(--shadow-float);
+  animation: pop-in var(--motion-150) var(--ease-out) both;
+}
+
+.search-input {
+  width: 220px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  font: inherit;
+  font-size: var(--t-13);
+}
+.search-input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.search-status {
+  min-width: 72px;
+  padding: 0 8px;
+  color: var(--graphite);
+  font-size: var(--t-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.search-status[data-empty="true"] {
+  color: var(--danger);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* ---------- Comments ---------- */
+
+.workspace[data-panel="true"] {
+  --panel-w: 320px;
+}
+.workspace[data-panel="true"] .propsbar {
+  left: calc(var(--rail-w) + (100% - var(--rail-w) - var(--panel-w)) / 2);
+  max-width: calc(100% - var(--rail-w) - var(--panel-w) - 120px);
+}
+.workspace[data-panel="true"] .searchbar {
+  right: calc(var(--panel-w) + 16px);
+}
+/* With the search open, the bar of properties sits under it. */
+.workspace[data-search="true"] .propsbar {
+  top: 64px;
+}
+
+.comments {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-w, 320px);
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--chrome);
+}
+
+.comments-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 8px 8px 16px;
+}
+.comments-head h2 {
+  font-size: var(--t-15);
+  font-weight: 650;
+}
+.comments-count {
+  margin-left: 4px;
+  color: var(--graphite);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.comments-author {
+  display: grid;
+  gap: 4px;
+  padding: 0 16px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--graphite);
+  font-size: var(--t-12);
+}
+.comments-author input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+}
+
+.comments-empty {
+  padding: 16px;
+  color: var(--graphite);
+  font-size: var(--t-13);
+  line-height: 1.5;
+}
+
+.comments-list {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+
+.comment {
+  display: grid;
+  gap: 6px;
+  padding: 8px 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-control);
+}
+.comment + .comment {
+  margin-top: 4px;
+}
+.comment[data-selected="true"] {
+  border-color: var(--cyan);
+  background: var(--paper);
+}
+
+.comment-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.comment-go {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 4px;
+  border-radius: var(--r-control);
+  font-size: var(--t-13);
+  text-align: left;
+}
+.comment-go:hover {
+  background: var(--chrome-2);
+}
+.comment-icon {
+  display: grid;
+  place-items: center;
+}
+.comment-kind {
+  font-weight: 600;
+}
+.comment-page {
+  margin-left: auto;
+  color: var(--graphite);
+  font-size: var(--t-12);
+}
+.comment-del {
+  width: 28px;
+  height: 28px;
+}
+
+.comment-quote {
+  margin: 0 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--ink-2);
+  font-size: var(--t-13);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.comment-text {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+  line-height: 1.45;
+  resize: vertical;
+}
+.comment-text:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.comment-meta {
+  margin: 0 4px;
+  color: var(--graphite);
+  font-size: var(--t-12);
+}
+
+@media (max-width: 860px) {
+  .workspace[data-panel="true"] {
+    --panel-w: 0px;
+  }
+  .comments {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 20;
+    width: auto;
+    max-height: 60%;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+    box-shadow: var(--shadow-float);
+  }
+  .searchbar {
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    flex-wrap: wrap;
+  }
+  .workspace[data-search="true"] .propsbar {
+    top: 60px;
+  }
+  .search-input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .search-mark {
+    display: none;
+  }
 }

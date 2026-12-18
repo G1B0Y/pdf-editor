@@ -84,6 +84,8 @@ export type Action =
   | { type: "clearSelection" }
   | { type: "saved" }
   | { type: "addAnn"; ann: Ann }
+  /** Several annotations as one step: undone together. */
+  | { type: "addAnns"; anns: Ann[] }
   | { type: "updateAnn"; ann: Ann }
   | { type: "removeAnn"; id: string }
   | { type: "selectAnn"; id: string | null }
@@ -191,6 +193,9 @@ export function reducer(state: State, action: Action): State {
     }
     case "addAnn":
       return commit(state, state.pages, { anns: [...state.anns, action.ann], annSel: action.ann.id, selected: [] });
+    case "addAnns":
+      if (!action.anns.length) return state;
+      return commit(state, state.pages, { anns: [...state.anns, ...action.anns], annSel: null, selected: [] });
     case "updateAnn": {
       const i = state.anns.findIndex((a) => a.id === action.ann.id);
       if (i < 0) return state;

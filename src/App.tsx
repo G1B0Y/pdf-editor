@@ -12,10 +12,15 @@ import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
 import { Desk, type DeskHandle } from "./components/Desk";
 import { CloseDialog, PasswordDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
-import { DEFAULT_PROPS, TOOL_KEYS, type Ann, type AnnKind, type Tool, type ToolProps } from "./annotations/types";
-import type { LayerControl } from "./annotations/AnnotationLayer";
+import { DEFAULT_PROPS, NOTE_SIZE, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type MarkKind, type Tool, type ToolProps, type TextSel } from "./annotations/types";
+import type { LayerControl, SearchMark } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
-import { PropsBar } from "./annotations/PropsBar";
+import { PropsBar, type TextActions } from "./annotations/PropsBar";
+import { SearchBar } from "./search/SearchBar";
+import type { Hit } from "./search/search";
+import { CommentsPanel, commentItems } from "./components/CommentsPanel";
+import { stampDate, stampScale, stampSize } from "./annotations/stamps";
+import { screenMeasure } from "./annotations/text";
 import { SignatureDialog, type SavedSignature } from "./annotations/SignatureDialog";
 import { FormBar } from "./forms/FormBar";
 import { FormValues } from "./forms/context";
@@ -25,12 +30,14 @@ import type { Box } from "./annotations/types";
 import { hasNoText, recognizePage } from "./ocr/ocr";
 import type { Ocr } from "./store";
 import { onLaunchFiles, usePwa } from "./lib/pwa";
-import { translate } from "./annotations/geometry";
+import { translate, union } from "./annotations/geometry";
 import { loadBundledFonts, localFamilies, prepareLocalFont, requestLocalFonts } from "./annotations/fonts";
 
 const PROPS_KEY = "pliego.toolProps";
 
 const FLATTEN_KEY = "pliego.flattenForm";
+
+const AUTHOR_KEY = "pliego.author";
 
 function loadProps(): ToolProps {
   try {
@@ -75,7 +82,13 @@ const DRAW_TOOLS: Partial<Record<Tool, AnnKind>> = {
   rect: "rect",
   ellipse: "ellipse",
   arrow: "arrow",
+  underline: "underline",
+  strike: "strike",
+  note: "note",
+  stamp: "stamp",
 };
+
+const stampMeasure = (t: string, size: number) => screenMeasure({ font: "sans", size, bold: true, italic: false })(t);
 
 const PX_PER_PT = 96 / 72;
 const ZOOM_STEPS = [0.25, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4];
@@ -107,6 +120,16 @@ export default function App() {
   const [ocrRunning, setOcrRunning] = useState(false);
   const pwa = usePwa();
   const [flattenForm, setFlattenForm] = useState(() => localStorage.getItem(FLATTEN_KEY) === "1");
+  /** Text chosen with the selection tool. */
+  const [textSel, setTextSel] = useState<TextSel | null>(null);
+  const [showComments, setShowComments] = useState(false);
+  /** The note whose text is written next in the comments panel. */
+  const [noteFocus, setNoteFocus] = useState<string | null>(null);
+  const [author, setAuthor] = useState(() => localStorage.getItem(AUTHOR_KEY) ?? "");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocusKey, setSearchFocusKey] = useState(0);
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [currentHit, setCurrentHit] = useState(-1);
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const desk = useRef<DeskHandle>(null);
@@ -523,19 +546,23 @@ export default function App() {
   }, [docs]);
 
   /** The properties shown: those of the selected annotation, or of the tool about to draw. */
-  const propsCtx: AnnKind | "edittext" | null = selectedAnn
+  const propsCtx: AnnKind | "edittext" | "textsel" | null = selectedAnn
     ? selectedAnn.kind
     : view === "read"
       ? tool === "edittext"
         ? "edittext"
-        : (DRAW_TOOLS[tool] ?? null)
+        : textSel && tool === "select"
+          ? "textsel"
+          : (DRAW_TOOLS[tool] ?? null)
       : null;
   const propsValues = useMemo<ToolProps>(() => {
     const a = selectedAnn;
     if (!a) return toolProps;
     const v = { ...toolProps };
     if (a.kind === "highlight") v.marker = a.color;
+    else if (a.kind === "note") v.note = a.color;
     else if ("color" in a) v.color = a.color;
+    if (a.kind === "stamp") Object.assign(v, { stamp: a.label, stampDate: !!a.date });
     if ("width" in a && typeof a.width === "number") v.width = a.width;
     if (a.kind === "rect" || a.kind === "ellipse") v.fill = a.fill;
     if (a.kind === "text") Object.assign(v, { font: a.font, size: a.size, bold: a.bold, italic: a.italic });
@@ -554,7 +581,17 @@ export default function App() {
       if (!a) return;
       const n: Record<string, unknown> = { ...a };
       if (patch.marker && a.kind === "highlight") n.color = patch.marker;
-      if (patch.color && a.kind !== "highlight" && a.kind !== "image") n.color = patch.color;
+      if (patch.color && a.kind !== "highlight" && a.kind !== "image" && a.kind !== "note") n.color = patch.color;
+      if (patch.note && a.kind === "note") n.color = patch.note;
+      if (a.kind === "stamp" && (patch.stamp !== undefined || patch.stampDate !== undefined)) {
+        const label = patch.stamp ?? a.label;
+        const date = (patch.stampDate ?? !!a.date) ? (a.date ?? stampDate()) : undefined;
+        const size = stampSize(label, date, stampMeasure, stampScale(a));
+        Object.assign(n, { label, date, x: a.x + (a.w - size.w) / 2, y: a.y + (a.h - size.h) / 2, w: size.w, h: size.h });
+        // A stamp still in its preset colour takes the colour of the new preset.
+        const preset = STAMPS.find((x) => x.label === label);
+        if (preset && STAMPS.some((x) => x.label === a.label && x.color === a.color)) n.color = preset.color;
+      }
       if (patch.width && (a.kind === "rect" || a.kind === "ellipse" || a.kind === "arrow" || a.kind === "line" || a.kind === "ink"))
         n.width = patch.width;
       if (patch.fill !== undefined && (a.kind === "rect" || a.kind === "ellipse")) n.fill = patch.fill;
@@ -593,6 +630,87 @@ export default function App() {
     setLocalFonts(localFamilies());
   }, [hasDoc, localFonts.length]);
 
+  /** Opens the comments panel on a note, to write in it. */
+  const openNote = useCallback((id: string) => {
+    setShowComments(true);
+    setNoteFocus(id);
+    dispatch({ type: "selectAnn", id });
+  }, []);
+
+  // The chosen text goes away with a change of tool or view, and when an annotation is picked.
+  useEffect(() => {
+    setTextSel(null);
+  }, [tool, view, state.annSel]);
+
+  const changeAuthor = useCallback((name: string) => {
+    setAuthor(name);
+    localStorage.setItem(AUTHOR_KEY, name);
+  }, []);
+
+  const copyText = useCallback(
+    async (text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        notify({ message: "Texto copiado." });
+      } catch {
+        notify({ tone: "error", message: "El navegador no dejó copiar el texto. Usa Ctrl C de nuevo o copia desde el PDF descargado." });
+      }
+    },
+    [notify],
+  );
+
+  const markText = useCallback(
+    (sel: TextSel, kind: MarkKind) => {
+      const ann = {
+        id: uid("a"),
+        pageId: sel.pageId,
+        kind,
+        ...union(sel.rects),
+        rects: sel.rects,
+        text: sel.text,
+        color: kind === "highlight" ? toolProps.marker : toolProps.color,
+        ...(sel.dir[0] !== 1 || sel.dir[1] !== 0 ? { dir: sel.dir } : {}),
+      } as Ann;
+      return ann;
+    },
+    [toolProps.marker, toolProps.color],
+  );
+
+  const textActions = useMemo<TextActions | undefined>(() => {
+    if (!textSel) return undefined;
+    return {
+      copy: () => copyText(textSel.text),
+      mark: (kind) => {
+        dispatch({ type: "addAnn", ann: markText(textSel, kind) });
+        setTextSel(null);
+      },
+      comment: () => {
+        const ref = pages.find((p) => p.id === textSel.pageId);
+        if (!ref) return;
+        const { width: W, height: H } = displaySize(docs[ref.docId].sizes[ref.index], 0);
+        const mark = markText(textSel, "highlight");
+        const b = union(textSel.rects);
+        // The note goes in the right margin, level with the text, so it covers none of it.
+        const right = W - NOTE_SIZE - 12;
+        const note: Ann = {
+          id: uid("a"),
+          pageId: textSel.pageId,
+          kind: "note",
+          x: Math.max(0, right),
+          y: Math.max(0, Math.min(H - NOTE_SIZE, b.y + b.h / 2 - NOTE_SIZE / 2)),
+          text: "",
+          color: toolProps.note,
+          author,
+          date: new Date().toISOString(),
+          quote: textSel.text,
+        };
+        dispatch({ type: "addAnns", anns: [mark, note] });
+        setTextSel(null);
+        openNote(note.id);
+      },
+    };
+  }, [textSel, copyText, markText, pages, docs, toolProps.note, author, openNote]);
+
   const duplicateAnn = useCallback(() => {
     if (!selectedAnn) return;
     const copy = { ...translate(selectedAnn, 12, 12), id: uid("a") } as Ann;
@@ -609,8 +727,12 @@ export default function App() {
       dispatch,
       onPlaced: () => setTool("select"),
       localFonts,
+      textSel,
+      onTextSel: setTextSel,
+      onOpenNote: openNote,
+      author,
     }),
-    [tool, toolProps, state.annSel, localFonts],
+    [tool, toolProps, state.annSel, localFonts, textSel, openNote, author],
   );
 
   const targetIds = useCallback(() => (selected.length ? selected : current ? [current] : []), [selected, current]);
@@ -667,7 +789,10 @@ export default function App() {
         return;
       }
       if (!hasDoc) return;
-      if (mod && k === "s") {
+      if (mod && k === "c" && textSel) {
+        e.preventDefault();
+        copyText(textSel.text);
+      } else if (mod && k === "s") {
         e.preventDefault();
         save("all");
       } else if (mod && k === "z") {
@@ -722,7 +847,8 @@ export default function App() {
         setView((v) => (v === "read" ? "organize" : "read"));
       } else if (k === "escape") {
         // Out of a drawing tool first (what was just drawn stays selected), then out of the selection.
-        if (tool !== "select") setTool("select");
+        if (textSel) setTextSel(null);
+        else if (tool !== "select") setTool("select");
         else if (selectedAnn) dispatch({ type: "selectAnn", id: null });
         else dispatch({ type: "clearSelection" });
       } else if (e.key === "?") {
@@ -731,7 +857,83 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selected, selectedAnn, duplicateAnn, view, chooseTool, tool]);
+  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selected, selectedAnn, duplicateAnn, view, chooseTool, tool, textSel, copyText]);
+
+  const openSearch = useCallback(() => {
+    setView("read");
+    setSearchOpen(true);
+    setSearchFocusKey((k) => k + 1);
+  }, []);
+
+  // Ctrl F searches the document, from anywhere, the search field included (it selects what was typed).
+  useEffect(() => {
+    if (!hasDoc) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "f" || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      openSearch();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasDoc, openSearch]);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setHits([]);
+    setCurrentHit(-1);
+  }, []);
+
+  const hitsByPage = useMemo(() => {
+    const m = new Map<string, SearchMark[]>();
+    hits.forEach((h, i) => {
+      const l = m.get(h.pageId) ?? [];
+      l.push({ rects: h.rects, current: i === currentHit });
+      m.set(h.pageId, l);
+    });
+    return m;
+  }, [hits, currentHit]);
+
+  const showResults = useCallback((list: Hit[], at: number) => {
+    setHits(list);
+    setCurrentHit(at);
+    const h = list[at];
+    if (!h) return;
+    // Bring the page in, then centre the word once it is drawn.
+    desk.current?.scrollTo(h.pageId);
+    let tries = 0;
+    const centre = () => {
+      const el = document.querySelector('.search-hit[data-current="true"]');
+      if (el) el.scrollIntoView({ block: "center", inline: "nearest" });
+      else if (++tries < 20) requestAnimationFrame(centre);
+    };
+    requestAnimationFrame(centre);
+  }, []);
+
+  const markAll = useCallback(
+    (list: Hit[]) => {
+      if (!list.length) return;
+      dispatch({ type: "addAnns", anns: list.map((h) => markText({ pageId: h.pageId, rects: h.rects, text: h.text, dir: h.dir }, "highlight")) });
+      notify({ message: list.length === 1 ? "Se resaltó 1 resultado." : `Se resaltaron ${list.length} resultados.` });
+    },
+    [markText, notify],
+  );
+
+  const comments = useMemo(() => commentItems(state.anns, pages), [state.anns, pages]);
+
+  const goToAnn = useCallback((id: string) => {
+    const a = state.anns.find((x) => x.id === id);
+    if (!a) return;
+    setTool("select");
+    dispatch({ type: "selectAnn", id });
+    desk.current?.scrollTo(a.pageId);
+    let tries = 0;
+    const show = () => {
+      const el = document.querySelector(`[data-ann="${id}"]`);
+      if (el) el.scrollIntoView({ block: "center", inline: "nearest" });
+      else if (++tries < 20) requestAnimationFrame(show);
+    };
+    requestAnimationFrame(show);
+  }, [state.anns]);
 
   /* ---------- Files dropped anywhere on the window ---------- */
 
@@ -855,9 +1057,13 @@ export default function App() {
         onDownload={() => save("all")}
         onClose={() => (dirty ? setConfirmClose(true) : closeDoc())}
         onShortcuts={() => setShowKeys(true)}
+        searching={searchOpen}
+        onSearch={() => (searchOpen ? closeSearch() : openSearch())}
+        comments={{ open: showComments, count: comments.length }}
+        onComments={() => setShowComments((v) => !v)}
       />
 
-      <div className="workspace">
+      <div className="workspace" data-panel={view === "read" && showComments} data-search={view === "read" && searchOpen}>
         {pages.length === 0 ? (
           <div className="desk desk-empty">
             <div className="empty">
@@ -904,6 +1110,7 @@ export default function App() {
               form={formControl}
               ocr={state.ocr}
               fontsReady={fontsReady}
+              hits={hitsByPage}
             />
             <FormBar
               open={!propsCtx && formFields > 0}
@@ -922,13 +1129,43 @@ export default function App() {
               values={propsValues}
               selected={!!selectedAnn}
               replacing={selectedAnn?.kind === "text" && !!selectedAnn.replace}
-              onPageText={selectedAnn?.kind === "highlight" && !!selectedAnn.rects}
+              onPageText={!!selectedAnn && onText(selectedAnn)}
+              textActions={textActions}
               pageOcr={pageOcr}
               localFonts={localFonts}
               onChange={changeProps}
               onRequestLocalFonts={askLocalFonts}
               onDelete={() => selectedAnn && dispatch({ type: "removeAnn", id: selectedAnn.id })}
               onDuplicate={duplicateAnn}
+            />
+            <SearchBar
+              open={searchOpen}
+              focusKey={searchFocusKey}
+              pages={pages}
+              docs={docs}
+              ocr={state.ocr}
+              onResults={showResults}
+              onMarkAll={markAll}
+              onClose={closeSearch}
+            />
+            <CommentsPanel
+              open={showComments}
+              anns={state.anns}
+              pages={pages}
+              selectedId={state.annSel}
+              focusId={noteFocus}
+              author={author}
+              onAuthor={changeAuthor}
+              onSelect={goToAnn}
+              onNoteText={(id, text) => {
+                const a = state.anns.find((x) => x.id === id);
+                if (a?.kind === "note" && a.text !== text) dispatch({ type: "updateAnn", ann: { ...a, text } });
+              }}
+              onDelete={(id) => dispatch({ type: "removeAnn", id })}
+              onClose={() => {
+                setShowComments(false);
+                setNoteFocus(null);
+              }}
             />
           </>
         ) : (

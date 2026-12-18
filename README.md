@@ -17,18 +17,28 @@ En la vista **Leer**, la paleta de la izquierda tiene:
 
 | Herramienta | Tecla | Qué hace |
 |---|---|---|
-| Seleccionar | `V` | Mueve, cambia de tamaño, duplica (`Ctrl D`) y borra (`Supr`) anotaciones |
+| Seleccionar | `V` | Mueve, cambia de tamaño, duplica (`Ctrl D`) y borra (`Supr`) anotaciones. Sobre el texto de la página, lo elige para copiarlo o marcarlo |
 | Texto nuevo | `T` | Clic para escribir; arrastra para fijar el ancho. Doble clic o `Enter` lo edita |
 | Resaltar | `H` | Arrastra sobre el texto para resaltarlo línea por línea, o pulsa una palabra. Lejos del texto, marca un recuadro libre |
+| Subrayar / Tachar | `S` / `X` | Igual que resaltar, con una línea bajo el texto o a través de él |
+| Nota | `N` | Deja una nota en la página; su texto se escribe en el panel de comentarios |
 | Dibujar | `D` | Trazo a mano alzada |
 | Rectángulo / Elipse | `U` / `O` | Con contorno o relleno (un rectángulo blanco sirve para tapar) |
 | Flecha | `A` | `Shift` la fija en ángulos de 45° |
 | Imagen | `I` | PNG, JPG, WebP, GIF o SVG |
 | Firma | `F` | Dibújala una vez; queda guardada en este navegador |
+| Sello | `L` | Aprobado, Pagado, Rechazado… o tu propio texto, con la fecha del día si quieres |
 
 Todo lo que ves se dibuja igual en el PDF descargado, también en páginas que ya venían giradas.
 
 El resaltador sigue el texto de la página en cualquier dirección, también en páginas giradas. En una página escaneada, primero reconoce su texto (OCR) y después se resalta igual.
+
+## Fase 6: revisar documentos
+
+- **Elegir texto:** con la flecha, arrastra sobre el texto de la página o haz doble clic en una palabra. Aparece una barra para **Copiar** (`Ctrl C`), **Resaltar**, **Subrayar**, **Tachar** o **Comentar**.
+- **Buscar** (`Ctrl F`): encuentra palabras en todas las páginas sin importar tildes ni mayúsculas, también en páginas escaneadas cuyo texto ya se reconoció. `Enter` y `Shift Enter` van de un resultado a otro; **Resaltar todos** marca cada uno en un solo paso que se deshace de una vez.
+- **Comentarios:** el panel lista las notas y el texto marcado de todo el documento en orden de página. Desde ahí se escribe cada nota, se va a su página y se borra. Tu nombre queda como autor de las notas nuevas.
+- **En el PDF descargado:** las notas son comentarios reales del PDF (con texto, autor y fecha) que cualquier lector muestra en su lista de comentarios. Subrayados, tachados y sellos se dibujan en la página.
 
 ### Fuentes
 
@@ -100,7 +110,7 @@ npm run check
 
 Corre todo en orden: tipos, lint, pruebas unitarias, compilación y pruebas en el navegador. Cada parte también se puede correr sola:
 
-- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios.
+- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF.
 - **`npm run test:e2e`**: pruebas en Chromium con Playwright (`tests/e2e`), sobre la app compilada. Abren PDF reales de `tests/fixtures`, hacen lo que haría una persona y revisan el archivo descargado. También prueban el uso sin conexión, el aviso de versión nueva, la accesibilidad con axe, el teclado, varios anchos de pantalla y un teléfono (Pixel 7). Una prueba falla si aparece cualquier error en la consola.
 - **`npm run lint`** y **`npm run typecheck`**.
 

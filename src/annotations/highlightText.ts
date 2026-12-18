@@ -171,7 +171,7 @@ export function pageGlyphs(docId: string, proxy: PDFDocumentProxy, index: number
   return p;
 }
 
-const isSpace = (g: Glyph) => !g.ch.trim();
+export const isSpace = (g: Glyph) => !g.ch.trim();
 
 /** How far a point is from a character's box, with distance across the line counting double, so the line wins. */
 function distance(g: Glyph, x: number, y: number) {
@@ -202,7 +202,7 @@ export function glyphAt(glyphs: Glyph[], x: number, y: number, near = false): nu
 }
 
 /** b follows a on the same line: same direction, same baseline, and not far after it. */
-const sameLine = (a: Glyph, b: Glyph) =>
+export const sameLine = (a: Glyph, b: Glyph) =>
   a.ux === b.ux &&
   a.uy === b.uy &&
   Math.abs(a.base - b.base) < Math.max(a.size, b.size) * 0.35 &&
@@ -210,7 +210,7 @@ const sameLine = (a: Glyph, b: Glyph) =>
   b.a0 - a.a1 < Math.max(a.size, b.size) * 1.5;
 
 /** No gap between two characters: they belong to one word. */
-const touching = (a: Glyph, b: Glyph) => b.a0 - a.a1 < b.size * 0.15;
+export const touching = (a: Glyph, b: Glyph) => b.a0 - a.a1 < b.size * 0.15;
 
 /** The word around a character: the letters next to it on its line, without the spaces. */
 export function wordAt(glyphs: Glyph[], i: number): [number, number] {

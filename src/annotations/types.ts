@@ -46,14 +46,44 @@ export type ShapeAnn = Base & Box & {
   fill: boolean;
 };
 
+/** Marks on the page's text: highlighted, underlined or struck through. */
+export type MarkKind = "highlight" | "underline" | "strike";
+
 export type MarkerAnn = Base &
   Box & {
-    kind: "highlight";
+    kind: MarkKind;
     color: string;
-    /** Highlighted text: one box per line, inside the outer box. Absent for a free box drawn where there is no text. */
+    /** Marked text: one box per line, inside the outer box. Absent for a free box drawn where there is no text. */
     rects?: Box[];
-    /** The words highlighted, when it follows the text. */
+    /** The words marked, when it follows the text. */
     text?: string;
+    /** Which way the marked text runs on the page (a unit vector); left to right when absent. */
+    dir?: [number, number];
+  };
+
+/** A comment pinned to a point of the page, shown as a small note. */
+export type NoteAnn = Base & {
+  kind: "note";
+  /** Top-left corner of the note's icon. */
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  author: string;
+  /** When it was written, ISO 8601. */
+  date: string;
+  /** The page's words it refers to, when it was made from selected text. */
+  quote?: string;
+};
+
+/** A rubber stamp: a word in a frame, and the date if wanted. */
+export type StampAnn = Base &
+  Box & {
+    kind: "stamp";
+    label: string;
+    color: string;
+    /** The date as printed under the word. */
+    date?: string;
   };
 
 export type LineAnn = Base & {
@@ -80,10 +110,32 @@ export type ImageAnn = Base & Box & {
   mime: "image/png" | "image/jpeg";
 };
 
-export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn;
+export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn | NoteAnn | StampAnn;
 export type AnnKind = Ann["kind"];
 
-export type Tool = "select" | "edittext" | "text" | "highlight" | "ink" | "rect" | "ellipse" | "arrow" | "image" | "signature";
+export type Tool =
+  | "select"
+  | "edittext"
+  | "text"
+  | "highlight"
+  | "underline"
+  | "strike"
+  | "note"
+  | "ink"
+  | "rect"
+  | "ellipse"
+  | "arrow"
+  | "image"
+  | "signature"
+  | "stamp";
+
+/** Text of the page chosen with the selection tool, to copy or mark. */
+export type TextSel = { pageId: string; rects: Box[]; text: string; dir: [number, number] };
+
+export const MARK_KINDS: readonly MarkKind[] = ["highlight", "underline", "strike"];
+export const isMark = (a: Ann): a is MarkerAnn => (MARK_KINDS as readonly string[]).includes(a.kind);
+/** A mark that follows the page's text: it stays where its text is. */
+export const onText = (a: Ann): a is MarkerAnn & { rects: Box[] } => isMark(a) && !!a.rects;
 
 export type ToolProps = {
   color: string;
@@ -96,6 +148,11 @@ export type ToolProps = {
   fill: boolean;
   /** What a click picks when editing the page's own text. */
   scope: "line" | "paragraph";
+  /** The stamp about to be placed, and whether it carries today's date. */
+  stamp: string;
+  stampDate: boolean;
+  /** Colour of new notes. */
+  note: string;
 };
 
 export const DEFAULT_PROPS: ToolProps = {
@@ -108,7 +165,33 @@ export const DEFAULT_PROPS: ToolProps = {
   italic: false,
   fill: false,
   scope: "paragraph",
+  stamp: "Aprobado",
+  stampDate: true,
+  note: "#f5c400",
 };
+
+/** Stamps ready to use, each in the colour its meaning usually has. */
+export const STAMPS = [
+  { label: "Aprobado", color: "#2e7d32" },
+  { label: "Recibido", color: "#2e7d32" },
+  { label: "Pagado", color: "#2e7d32" },
+  { label: "Revisado", color: "#1d4ed8" },
+  { label: "Borrador", color: "#1d4ed8" },
+  { label: "Copia", color: "#1d4ed8" },
+  { label: "Rechazado", color: "#c62828" },
+  { label: "Urgente", color: "#c62828" },
+  { label: "Confidencial", color: "#c62828" },
+];
+
+export const NOTE_COLORS = [
+  { value: "#f5c400", name: "Amarillo" },
+  { value: "#3aa655", name: "Verde" },
+  { value: "#2f80ed", name: "Azul" },
+  { value: "#e0457b", name: "Rosa" },
+];
+
+/** Size of a note's icon on the page, in points. */
+export const NOTE_SIZE = 20;
 
 export const INK_COLORS = [
   { value: "#1f1f1f", name: "Negro" },
@@ -147,10 +230,14 @@ export const TOOL_KEYS: Record<string, Tool> = {
   e: "edittext",
   t: "text",
   h: "highlight",
+  s: "underline",
+  x: "strike",
+  n: "note",
   d: "ink",
   u: "rect",
   o: "ellipse",
   a: "arrow",
   i: "image",
   f: "signature",
+  l: "stamp",
 };

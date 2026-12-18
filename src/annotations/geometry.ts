@@ -1,4 +1,4 @@
-import type { Ann, Box, SourceLine } from "./types";
+import { NOTE_SIZE, type Ann, type Box, type SourceLine } from "./types";
 
 /** The patch that hides one original line on screen (and in the PDF, where its text cannot be taken out). */
 export function coverBox(l: SourceLine): Box {
@@ -38,6 +38,8 @@ export function bbox(a: Ann, textSize?: { w: number; h: number }): Box {
       const pad = a.width / 2;
       return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + a.width, h: y1 - y0 + a.width };
     }
+    case "note":
+      return { x: a.x, y: a.y, w: NOTE_SIZE, h: NOTE_SIZE };
     default:
       return { x: a.x, y: a.y, w: a.w, h: a.h };
   }
@@ -51,6 +53,8 @@ export function translate(a: Ann, dx: number, dy: number): Ann {
     case "ink":
       return { ...a, paths: a.paths.map((p) => p.map(([x, y]) => [x + dx, y + dy])) };
     case "highlight":
+    case "underline":
+    case "strike":
       return { ...a, x: a.x + dx, y: a.y + dy, ...(a.rects && { rects: a.rects.map((r) => ({ ...r, x: r.x + dx, y: r.y + dy })) }) };
     default:
       return { ...a, x: a.x + dx, y: a.y + dy };
@@ -71,7 +75,12 @@ export function fitTo(a: Ann, from: Box, to: Box): Ann {
     case "arrow":
     case "line":
       return { ...a, x1: mapX(a.x1), y1: mapY(a.y1), x2: mapX(a.x2), y2: mapY(a.y2) };
+    case "note":
+      // A note keeps its size: it only moves.
+      return { ...a, x: to.x, y: to.y };
     case "highlight":
+    case "underline":
+    case "strike":
       return {
         ...a,
         ...to,
@@ -187,3 +196,21 @@ export function clampBox(b: Box, W: number, H: number): Box {
     y: Math.min(Math.max(b.y, -b.h + 8), H - 8),
   };
 }
+
+/**
+ * The line that underlines or strikes through one line of marked text: along the text's direction,
+ * at a fraction of the way from the top of its letters to the bottom (0.84 underlines, 0.56 strikes).
+ */
+export function markLine(r: Box, dir: [number, number] | undefined, at: number) {
+  const [ux, uy] = dir ?? [1, 0];
+  const across = ux ? r.h : r.w;
+  const thickness = Math.max(0.75, across * 0.065);
+  // The top of the letters is on the side the text's "up" points to: (uy, -ux) on a page whose y goes down.
+  if (ux > 0) return { x1: r.x, y1: r.y + r.h * at, x2: r.x + r.w, y2: r.y + r.h * at, thickness };
+  if (ux < 0) return { x1: r.x + r.w, y1: r.y + r.h * (1 - at), x2: r.x, y2: r.y + r.h * (1 - at), thickness };
+  if (uy > 0) return { x1: r.x + r.w * (1 - at), y1: r.y, x2: r.x + r.w * (1 - at), y2: r.y + r.h, thickness };
+  return { x1: r.x + r.w * at, y1: r.y + r.h, x2: r.x + r.w * at, y2: r.y, thickness };
+}
+
+export const UNDERLINE_AT = 0.84;
+export const STRIKE_AT = 0.56;
