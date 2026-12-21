@@ -18,6 +18,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import type { Action, PageRef, SourceDoc } from "../store";
 import { PageCanvas } from "./PageCanvas";
+import { pageView } from "../pages/geometry";
 import type { Ann } from "../annotations/types";
 import { AnnotationLayer } from "../annotations/AnnotationLayer";
 import { FormLayer } from "../forms/FormLayer";
@@ -256,11 +257,11 @@ function SortableThumb({ page, doc, number, box, selected, current, tabbable, de
 
 /** The page drawn once, upright, then turned with CSS so a rotation animates instead of redrawing. */
 function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: SourceDoc; box: number; anns: Ann[]; fontsReady: boolean }) {
-  const size = doc.sizes[page.index];
-  const turned = (size.rotate / 90) % 2 === 1;
-  const w = turned ? size.height : size.width;
-  const h = turned ? size.width : size.height;
-  const scale = (box - 8) / Math.max(w, h);
+  // Upright (the page's own rotation only); the user's rotation turns the whole paper with CSS.
+  const { base: { width: w, height: h }, kept } = pageView(doc.sizes[page.index], 0, page.crop);
+  const scale = (box - 8) / Math.max(kept.w, kept.h);
+  const fw = Math.round(w * scale);
+  const k = fw / w;
   const angle = useAngle(page.rotation);
   const values = useFormValues();
 
@@ -269,13 +270,14 @@ function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: Sourc
     <span className="thumb-box" style={{ width: box, height: box }} aria-hidden="true">
       <span
         className="paper paper-thumb"
-        style={{ width: Math.round(w * scale), height: Math.round(h * scale), transform: `rotate(${angle}deg)` }}
+        data-cropped={!!page.crop}
+        style={{ width: Math.round(kept.w * k), height: Math.round(kept.h * k), transform: `rotate(${angle}deg)` }}
       >
-        <PageCanvas doc={doc} index={page.index} width={Math.round(w * scale)} cache />
-        <FormLayer doc={doc} index={page.index} W={w} H={h} scale={Math.round(w * scale) / w} rotation={0} values={values} />
-        {anns.length > 0 && (
-          <AnnotationLayer pageId={page.id} W={w} H={h} scale={Math.round(w * scale) / w} rotation={0} anns={anns} fontsReady={fontsReady} />
-        )}
+        <span className="paper-full" style={{ width: fw, height: Math.round(h * k), left: -Math.round(kept.x * k), top: -Math.round(kept.y * k) }}>
+          <PageCanvas doc={doc} index={page.index} width={fw} cache />
+          <FormLayer doc={doc} index={page.index} W={w} H={h} scale={k} rotation={0} values={values} />
+          {anns.length > 0 && <AnnotationLayer pageId={page.id} W={w} H={h} scale={k} rotation={0} anns={anns} fontsReady={fontsReady} />}
+        </span>
       </span>
     </span>
   );

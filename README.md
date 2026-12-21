@@ -40,6 +40,18 @@ El resaltador sigue el texto de la página en cualquier dirección, también en 
 - **Comentarios:** el panel lista las notas y el texto marcado de todo el documento en orden de página. Desde ahí se escribe cada nota, se va a su página y se borra. Tu nombre queda como autor de las notas nuevas.
 - **En el PDF descargado:** las notas son comentarios reales del PDF (con texto, autor y fecha) que cualquier lector muestra en su lista de comentarios. Subrayados, tachados y sellos se dibujan en la página.
 
+## Fase 7: páginas y documento
+
+Todo está en el menú **Documento** de la barra superior.
+
+- **Insertar:** una página en blanco (del tamaño de la anterior) u otro PDF después de la página que lees o de las que elegiste. **Duplicar** copia las páginas con sus anotaciones justo después de cada una.
+- **Recortar:** quita márgenes en milímetros, tal como ves la página, o pulsa **Ajustar al contenido** para que cada página se recorte a lo que tiene escrito. Se aplica a la página actual, a las elegidas o a todas, y **Quitar recorte** lo deshace. Lo recortado no se borra: el PDF guarda la página entera con un marco de recorte.
+- **Encabezado, pie y números:** seis lugares (arriba y abajo; izquierda, centro y derecha) con datos que se rellenan solos: número de página, total, fecha y nombre del archivo. Elige tamaño, letra, color, margen y el primer número; la portada puede ir sin número.
+- **Marca de agua:** BORRADOR, CONFIDENCIAL, COPIA… o tu texto, en diagonal u horizontal, con color y transparencia. Se hace más pequeña si no cabe.
+- **Marcadores:** el índice del documento. Se añaden en la página que lees (con su título como nombre), se renombran, se ordenan y se anidan hasta cinco niveles. Los marcadores de los PDF que abres se conservan, y al descargar salen como el índice que muestra cualquier lector.
+- **Dividir en varios PDF:** cada N páginas, por rangos (`1-3, 4-8, 9-`), en cada marcador de primer nivel o una página por archivo. Se descarga un ZIP; cada parte lleva sus anotaciones, encabezado y marca de agua, con su propia numeración.
+- **Propiedades:** título, autor, asunto y palabras clave, que se guardan dentro del PDF.
+
 ### Fuentes
 
 - **Incluidas:** Liberation Sans, Serif y Mono (licencia OFL). Tienen las mismas medidas que Arial, Times New Roman y Courier New, y admiten tildes, ñ y signos de apertura.
@@ -110,7 +122,7 @@ npm run check
 
 Corre todo en orden: tipos, lint, pruebas unitarias, compilación y pruebas en el navegador. Cada parte también se puede correr sola:
 
-- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF.
+- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades.
 - **`npm run test:e2e`**: pruebas en Chromium con Playwright (`tests/e2e`), sobre la app compilada. Abren PDF reales de `tests/fixtures`, hacen lo que haría una persona y revisan el archivo descargado. También prueban el uso sin conexión, el aviso de versión nueva, la accesibilidad con axe, el teclado, varios anchos de pantalla y un teléfono (Pixel 7). Una prueba falla si aparece cualquier error en la consola.
 - **`npm run lint`** y **`npm run typecheck`**.
 
@@ -124,4 +136,4 @@ GitHub Actions corre `.github/workflows/check.yml` con cada push y guarda el inf
 
 ## Tecnologías
 
-React + TypeScript + Vite, [pdf.js](https://mozilla.github.io/pdf.js/) para mostrar las páginas, [pdf-lib](https://pdf-lib.js.org/) para escribir el PDF final, [tesseract.js](https://tesseract.projectnaptha.com/) para el OCR (licencia Apache 2.0, servido por la propia app) y [dnd-kit](https://dndkit.com/) para arrastrar. Tipografía: Schibsted Grotesk.
+React + TypeScript + Vite, [pdf.js](https://mozilla.github.io/pdf.js/) para mostrar las páginas, [pdf-lib](https://pdf-lib.js.org/) para escribir el PDF final, [tesseract.js](https://tesseract.projectnaptha.com/) para el OCR (licencia Apache 2.0, servido por la propia app) [dnd-kit](https://dndkit.com/) para arrastrar y [fflate](https://github.com/101arrowz/fflate) para el ZIP de las partes. Tipografía: Schibsted Grotesk.

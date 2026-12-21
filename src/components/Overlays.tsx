@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FileOutput, RotateCcw, RotateCw, Trash2, X } from "lucide-react";
+import { Copy, FileOutput, RotateCcw, RotateCw, Trash2, X } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { Kbd } from "./IconButton";
 import { pagesLabel } from "../lib/format";
@@ -9,12 +9,13 @@ import { pagesLabel } from "../lib/format";
 type BarProps = {
   count: number;
   onRotate: (d: 90 | -90) => void;
+  onDuplicate: () => void;
   onExtract: () => void;
   onRemove: () => void;
   onClear: () => void;
 };
 
-export function SelectionBar({ count, onRotate, onExtract, onRemove, onClear }: BarProps) {
+export function SelectionBar({ count, onRotate, onDuplicate, onExtract, onRemove, onClear }: BarProps) {
   const last = useRef(count);
   if (count > 0) last.current = count;
   const { mounted, state } = usePresence(count > 0);
@@ -32,6 +33,9 @@ export function SelectionBar({ count, onRotate, onExtract, onRemove, onClear }: 
       </button>
       <button type="button" className="selbar-btn" onClick={() => onRotate(90)}>
         <RotateCw size={16} aria-hidden="true" /> Girar a la derecha
+      </button>
+      <button type="button" className="selbar-btn" onClick={onDuplicate}>
+        <Copy size={16} aria-hidden="true" /> Duplicar
       </button>
       <button type="button" className="selbar-btn" onClick={onExtract}>
         <FileOutput size={16} aria-hidden="true" /> Extraer

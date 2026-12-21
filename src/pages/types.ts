@@ -1,0 +1,68 @@
+import type { Box } from "../annotations/types";
+
+/** Where a line of a header or footer sits on the page. */
+export type Slot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
+export const SLOTS: Slot[] = ["tl", "tc", "tr", "bl", "bc", "br"];
+
+/**
+ * Text written at the top and bottom of every page. Words in braces are filled in per page:
+ * {n} the page number, {total} the number of pages, {fecha} today, {archivo} the file's name.
+ */
+export type HeaderFooter = {
+  slots: Record<Slot, string>;
+  /** Points. */
+  size: number;
+  color: string;
+  font: "sans" | "serif";
+  /** Distance from the edge of the page, in points. */
+  margin: number;
+  /** The number the first counted page gets. */
+  start: number;
+  /** The first page (a cover) gets nothing and is not counted. */
+  skipFirst: boolean;
+};
+
+export type Watermark = {
+  text: string;
+  size: number;
+  color: string;
+  /** 0 to 1. */
+  opacity: number;
+  /** Degrees, counter-clockwise as seen: 0 lies flat, 45 runs up the page. */
+  angle: number;
+};
+
+/** An entry of the PDF's table of contents (its bookmarks), pointing at a page. */
+export type Bookmark = { id: string; title: string; pageId: string; level: number };
+
+export type Meta = { title: string; author: string; subject: string; keywords: string };
+
+/** What belongs to the document as a whole rather than to one page. */
+export type DocSettings = {
+  header: HeaderFooter | null;
+  watermark: Watermark | null;
+  bookmarks: Bookmark[];
+  meta: Meta;
+};
+
+export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };
+
+export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bookmarks: [], meta: EMPTY_META };
+
+export const DEFAULT_HEADER: HeaderFooter = {
+  slots: { tl: "", tc: "", tr: "", bl: "", bc: "{n}", br: "" },
+  size: 10,
+  color: "#3a3f4b",
+  font: "sans",
+  margin: 28,
+  start: 1,
+  skipFirst: false,
+};
+
+export const DEFAULT_WATERMARK: Watermark = { text: "BORRADOR", size: 72, color: "#c62828", opacity: 0.18, angle: 45 };
+
+/** A bookmark as read from a file: by page index, before its pages get ids. */
+export type SourceBookmark = { title: string; index: number; level: number };
+
+/** A crop of a page: the part kept, in page space (points, top-left origin, the page's own rotation applied). */
+export type Crop = Box;

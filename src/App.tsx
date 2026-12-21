@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type { PDFDocument } from "pdf-lib";
 import { FilePlus2, Undo2 } from "lucide-react";
 import { initialState, isDirty, reducer, uid, type SourceDoc } from "./store";
-import { PdfOpenError, displaySize, openPdf } from "./lib/pdf";
+import { PdfOpenError, openPdf } from "./lib/pdf";
 import { buildPdf, downloadBytes, stripExt } from "./lib/export";
 import { loadWritable } from "./lib/decrypt";
 import { modKey } from "./lib/presence";
@@ -21,6 +21,16 @@ import type { Hit } from "./search/search";
 import { CommentsPanel, commentItems } from "./components/CommentsPanel";
 import { stampDate, stampScale, stampSize } from "./annotations/stamps";
 import { screenMeasure } from "./annotations/text";
+import { readInfo, readOutline } from "./pages/outline";
+import { todayLabel } from "./pages/decor";
+import { pageView } from "./pages/geometry";
+import { blankDoc, pageTitle } from "./pages/blank";
+import { BookmarksPanel, insertBookmark } from "./pages/BookmarksPanel";
+import { CropDialog, HeaderDialog, PropertiesDialog, SplitDialog, WatermarkDialog } from "./pages/PageDialogs";
+import { partName, type Part } from "./pages/split";
+import type { MenuItem } from "./components/Menu";
+import { zipSync } from "fflate";
+import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, PanelTop, Scissors } from "lucide-react";
 import { SignatureDialog, type SavedSignature } from "./annotations/SignatureDialog";
 import { FormBar } from "./forms/FormBar";
 import { FormValues } from "./forms/context";
@@ -122,7 +132,26 @@ export default function App() {
   const [flattenForm, setFlattenForm] = useState(() => localStorage.getItem(FLATTEN_KEY) === "1");
   /** Text chosen with the selection tool. */
   const [textSel, setTextSel] = useState<TextSel | null>(null);
-  const [showComments, setShowComments] = useState(false);
+  const [showComments, setShowCommentsRaw] = useState(false);
+  const [showBookmarks, setShowBookmarksRaw] = useState(false);
+  // One side panel at a time.
+  const setShowComments = useCallback((v: boolean | ((x: boolean) => boolean)) => {
+    setShowCommentsRaw((cur) => {
+      const next = typeof v === "function" ? v(cur) : v;
+      if (next) setShowBookmarksRaw(false);
+      return next;
+    });
+  }, []);
+  const setShowBookmarks = useCallback((v: boolean | ((x: boolean) => boolean)) => {
+    setShowBookmarksRaw((cur) => {
+      const next = typeof v === "function" ? v(cur) : v;
+      if (next) setShowCommentsRaw(false);
+      return next;
+    });
+  }, []);
+  const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | null>(null);
+  const [splitBusy, setSplitBusy] = useState<string | null>(null);
   /** The note whose text is written next in the comments panel. */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
   const [author, setAuthor] = useState(() => localStorage.getItem(AUTHOR_KEY) ?? "");
@@ -135,11 +164,14 @@ export default function App() {
   const desk = useRef<DeskHandle>(null);
   const toastSeq = useRef(0);
   const savingRef = useRef(false);
+  /** The position of pages about to be inserted, to bring them into view once they exist. */
+  const scrollToIndex = useRef<number | null>(null);
 
   const hasDoc = Object.keys(state.docs).length > 0;
   const dirty = isDirty(state);
   const { pages, docs, selected } = state;
-  const firstDoc = pages[0] ? docs[pages[0].docId] : Object.values(docs)[0];
+  const firstDoc =
+    pages.map((p) => docs[p.docId]).find((d) => d && !d.blank) ?? (pages[0] ? docs[pages[0].docId] : Object.values(docs)[0]);
   const docName = firstDoc?.name ?? "";
 
   const annsByPage = useMemo(() => {
@@ -183,7 +215,8 @@ export default function App() {
   /* ---------- Opening files ---------- */
 
   const openFiles = useCallback(
-    async (list: FileList | File[]) => {
+    /** `at`: where in the document the pages go; at the end if not given. */
+    async (list: FileList | File[], at?: number) => {
       const files = Array.from(list);
       const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
       const others = files.filter((f) => !pdfs.includes(f));
@@ -230,7 +263,8 @@ export default function App() {
               message: `«${file.name}» se puede ver y ordenar, pero su estructura interna no permite descargarlo modificado. Prueba a imprimirlo como PDF desde el navegador y abrir esa copia.`,
             });
           });
-          opened.push({ id: uid("d"), name: file.name, bytes, password, proxy, sizes, lib });
+          const [outline, info] = await Promise.all([readOutline(proxy), readInfo(proxy)]);
+          opened.push({ id: uid("d"), name: file.name, bytes, password, proxy, sizes, lib, outline, info });
         } catch (err) {
           const kind = err instanceof PdfOpenError ? err.kind : "unknown";
           notify({
@@ -246,24 +280,32 @@ export default function App() {
       if (!opened.length) return;
 
       const fresh = pages.length === 0;
-      dispatch({ type: "add", docs: opened });
+      const inside = at !== undefined && at < pages.length;
+      dispatch({ type: "add", docs: opened, at: inside ? at : undefined });
       if (fresh) {
         setDealKey((k) => k + 1);
         setZoom("fit");
       } else {
+        if (inside) scrollToIndex.current = at;
         const n = opened.reduce((s, d) => s + d.sizes.length, 0);
+        const where = inside ? (at === 0 ? "al principio" : `después de la página ${at}`) : "al final";
         notify({
           message:
             opened.length === 1
-              ? `Se añadieron ${pagesLabel(n)} de «${opened[0].name}» al final.`
-              : `Se añadieron ${pagesLabel(n)} de ${opened.length} archivos al final.`,
+              ? `Se añadieron ${pagesLabel(n)} de «${opened[0].name}» ${where}.`
+              : `Se añadieron ${pagesLabel(n)} de ${opened.length} archivos ${where}.`,
         });
       }
     },
     [notify, pages.length, askPassword],
   );
 
-  const pickFiles = useCallback(() => fileInput.current?.click(), []);
+  /** Where the next file picked goes, when it was asked for from the Documento menu. */
+  const insertAt = useRef<number | undefined>(undefined);
+  const pickFiles = useCallback(() => {
+    insertAt.current = undefined;
+    fileInput.current?.click();
+  }, []);
 
   /* ---------- Saving ---------- */
 
@@ -280,7 +322,7 @@ export default function App() {
           fields: state.fields,
           flatten: flattenForm,
           ocr: state.ocr,
-        });
+        }, { settings: state.doc });
         if (flattenFailed) {
           notify({
             tone: "error",
@@ -293,8 +335,10 @@ export default function App() {
             message: "Una fuente de tu equipo no se pudo incrustar y se usó Sans en su lugar. Revisa el texto en el PDF descargado.",
           });
         }
-        const sources = new Set(list.map((p) => p.docId)).size;
-        const base = stripExt(docs[list[0].docId].name);
+        // Blank pages Pliego added are not a second source: they neither rename nor "merge" the file.
+        const real = list.filter((p) => !docs[p.docId].blank);
+        const sources = new Set(real.map((p) => p.docId)).size;
+        const base = stripExt(docs[(real[0] ?? list[0]).docId].name);
         const name =
           which === "selection" ? `${base} (extracto).pdf` : sources > 1 ? `${base} (unido).pdf` : `${base} (editado).pdf`;
         downloadBytes(bytes, name);
@@ -308,7 +352,7 @@ export default function App() {
         setSaving(false);
       }
     },
-    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, flattenForm],
+    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm],
   );
 
   /* ---------- Page actions ---------- */
@@ -334,8 +378,9 @@ export default function App() {
   const targetPage = useCallback(() => {
     const ref = pages.find((p) => p.id === current) ?? pages[0];
     if (!ref) return null;
-    const size = displaySize(docs[ref.docId].sizes[ref.index], 0);
-    return { ref, W: size.width, H: size.height };
+    // What shows of it: a cropped page is placed on in its kept part.
+    const { kept } = pageView(docs[ref.docId].sizes[ref.index], 0, ref.crop);
+    return { ref, X: kept.x, Y: kept.y, W: kept.w, H: kept.h };
   }, [pages, current, docs]);
 
   const chooseTool = useCallback(
@@ -367,7 +412,7 @@ export default function App() {
         const h = img.h * k;
         dispatch({
           type: "addAnn",
-          ann: { id: uid("a"), pageId: page.ref.id, kind: "image", x: (page.W - w) / 2, y: (page.H - h) / 2, w, h, src: img.src, mime: img.mime },
+          ann: { id: uid("a"), pageId: page.ref.id, kind: "image", x: page.X + (page.W - w) / 2, y: page.Y + (page.H - h) / 2, w, h, src: img.src, mime: img.mime },
         });
         setTool("select");
       } catch {
@@ -393,8 +438,8 @@ export default function App() {
       } else {
         const t = targetPage()!;
         s = Math.min(160, t.W * 0.4) / sig.w;
-        x = (t.W - sig.w * s) / 2;
-        y = t.H * 0.7 - (sig.h * s) / 2;
+        x = t.X + (t.W - sig.w * s) / 2;
+        y = t.Y + t.H * 0.7 - (sig.h * s) / 2;
       }
       dispatch({
         type: "addAnn",
@@ -472,6 +517,7 @@ export default function App() {
     for (const d of Object.values(docs)) {
       if (checkedDocs.current.has(d.id)) continue;
       checkedDocs.current.add(d.id);
+      if (d.blank) continue;
       const sample = d.sizes.slice(0, 3).map((_, i) => i);
       Promise.all(sample.map((i) => hasNoText(d, i)))
         .then((res) => {
@@ -635,7 +681,7 @@ export default function App() {
     setShowComments(true);
     setNoteFocus(id);
     dispatch({ type: "selectAnn", id });
-  }, []);
+  }, [setShowComments]);
 
   // The chosen text goes away with a change of tool or view, and when an annotation is picked.
   useEffect(() => {
@@ -687,17 +733,17 @@ export default function App() {
       comment: () => {
         const ref = pages.find((p) => p.id === textSel.pageId);
         if (!ref) return;
-        const { width: W, height: H } = displaySize(docs[ref.docId].sizes[ref.index], 0);
+        const { kept } = pageView(docs[ref.docId].sizes[ref.index], 0, ref.crop);
         const mark = markText(textSel, "highlight");
         const b = union(textSel.rects);
-        // The note goes in the right margin, level with the text, so it covers none of it.
-        const right = W - NOTE_SIZE - 12;
+        // The note goes in the right margin of what shows, level with the text, so it covers none of it.
+        const right = kept.x + kept.w - NOTE_SIZE - 12;
         const note: Ann = {
           id: uid("a"),
           pageId: textSel.pageId,
           kind: "note",
-          x: Math.max(0, right),
-          y: Math.max(0, Math.min(H - NOTE_SIZE, b.y + b.h / 2 - NOTE_SIZE / 2)),
+          x: Math.max(kept.x, right),
+          y: Math.max(kept.y, Math.min(kept.y + kept.h - NOTE_SIZE, b.y + b.h / 2 - NOTE_SIZE / 2)),
           text: "",
           color: toolProps.note,
           author,
@@ -749,7 +795,7 @@ export default function App() {
 
   const maxPagePt = useMemo(() => {
     let m = 0;
-    for (const p of pages) m = Math.max(m, displaySize(docs[p.docId].sizes[p.index], p.rotation).width);
+    for (const p of pages) m = Math.max(m, pageView(docs[p.docId].sizes[p.index], p.rotation, p.crop).seen.width);
     return m || 612;
   }, [pages, docs]);
 
@@ -920,6 +966,137 @@ export default function App() {
 
   const comments = useMemo(() => commentItems(state.anns, pages), [state.anns, pages]);
 
+  /* ---------- Pages and the document as a whole ---------- */
+
+  const curIndex = Math.max(0, pages.findIndex((p) => p.id === current));
+  const curPage = pages[curIndex];
+  /** Where inserted pages go: after the last chosen page, or after the one being read. */
+  const insertIndex = useCallback(() => {
+    if (selected.length) return Math.max(...selected.map((id) => pages.findIndex((p) => p.id === id))) + 1;
+    return pages.length ? curIndex + 1 : 0;
+  }, [selected, pages, curIndex]);
+
+  // A page that is about to be added is shown once it exists.
+  useEffect(() => {
+    const at = scrollToIndex.current;
+    if (at === null || !pages[at]) return;
+    scrollToIndex.current = null;
+    const id = pages[at].id;
+    requestAnimationFrame(() => requestAnimationFrame(() => desk.current?.scrollTo(id)));
+  }, [pages]);
+
+  const insertBlank = useCallback(async () => {
+    const at = insertIndex();
+    const ref = pages[Math.max(0, at - 1)];
+    // As big as the page before it, as that page shows.
+    const seen = ref ? pageView(docs[ref.docId].sizes[ref.index], ref.rotation, ref.crop).seen : { width: 595.28, height: 841.89 };
+    try {
+      const doc = await blankDoc(uid("d"), seen.width, seen.height);
+      const version = state.version + 1;
+      dispatch({ type: "add", docs: [doc], at });
+      scrollToIndex.current = at;
+      notify({
+        message: at === 0 ? "Se insertó una página en blanco al principio." : `Se insertó una página en blanco después de la página ${at}.`,
+        action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+        version,
+      });
+    } catch (err) {
+      console.error(err);
+      notify({ tone: "error", message: "No se pudo crear la página en blanco. Vuelve a intentarlo." });
+    }
+  }, [insertIndex, pages, docs, state.version, notify]);
+
+  const insertPdf = useCallback(() => {
+    insertAt.current = insertIndex();
+    fileInput.current?.click();
+  }, [insertIndex]);
+
+  const duplicatePages = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      const version = state.version + 1;
+      dispatch({ type: "duplicate", ids });
+      notify({
+        message: ids.length === 1 ? "Página duplicada: la copia va justo después." : `Se duplicaron ${ids.length} páginas: cada copia va después de su original.`,
+        action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+        version,
+      });
+    },
+    [notify, state.version],
+  );
+
+  const addBookmark = useCallback(async () => {
+    const ref = curPage;
+    if (!ref) return;
+    const title = (await pageTitle(docs[ref.docId], ref.index)) ?? `Página ${curIndex + 1}`;
+    const b = { id: uid("b"), title, pageId: ref.id, level: 0 };
+    dispatch({ type: "setDoc", patch: { bookmarks: insertBookmark(state.doc.bookmarks, pages, b) } });
+    setBookmarkFocus(b.id);
+  }, [curPage, curIndex, docs, state.doc.bookmarks, pages]);
+
+  const splitDoc = useCallback(
+    async (parts: Part[]) => {
+      const base = stripExt(docName);
+      setSplitBusy("Preparando…");
+      try {
+        const files: Record<string, Uint8Array> = {};
+        for (const [i, part] of parts.entries()) {
+          setSplitBusy(`Preparando la parte ${i + 1} de ${parts.length}…`);
+          const list = pages.slice(part.from, part.to + 1);
+          const ids = new Set(list.map((p) => p.id));
+          const { bytes } = await buildPdf(
+            list,
+            docs,
+            state.anns.filter((a) => ids.has(a.pageId)),
+            { fields: state.fields, flatten: flattenForm, ocr: state.ocr },
+            { settings: { ...state.doc, meta: { ...state.doc.meta, title: part.title ?? state.doc.meta.title } } },
+          );
+          files[partName(base, part, i, parts.length)] = bytes;
+        }
+        const zip = zipSync(files, { level: 0 });
+        downloadBytes(zip, `${base} (dividido).zip`, "application/zip");
+        setDialog(null);
+        notify({ message: `Se descargaron ${parts.length} PDF en «${base} (dividido).zip».` });
+      } catch (err) {
+        console.error(err);
+        notify({ tone: "error", message: "No se pudo dividir el documento. Vuelve a intentarlo; tus cambios siguen aquí." });
+      } finally {
+        setSplitBusy(null);
+      }
+    },
+    [docName, pages, docs, state.anns, state.fields, state.ocr, state.doc, flattenForm, notify],
+  );
+
+  const targets = selected.length ? selected.length : 1;
+  const docMenu: MenuItem[] = [
+    { label: "Insertar página en blanco", icon: <FilePlus size={16} aria-hidden="true" />, run: insertBlank },
+    { label: "Insertar otro PDF aquí", icon: <FileInput size={16} aria-hidden="true" />, run: insertPdf },
+    {
+      label: targets > 1 ? `Duplicar ${targets} páginas` : "Duplicar página",
+      icon: <CopyIcon size={16} aria-hidden="true" />,
+      run: () => duplicatePages(targetIds()),
+    },
+    { label: "Recortar páginas…", icon: <Crop size={16} aria-hidden="true" />, run: () => setDialog("crop"), separatorBefore: true },
+    { label: "Encabezado, pie y números…", icon: <PanelTop size={16} aria-hidden="true" />, run: () => setDialog("header") },
+    { label: "Marca de agua…", icon: <Droplets size={16} aria-hidden="true" />, run: () => setDialog("watermark") },
+    {
+      label: "Marcadores",
+      icon: <BookMarked size={16} aria-hidden="true" />,
+      run: () => {
+        setView("read");
+        setShowBookmarks(true);
+      },
+      separatorBefore: true,
+    },
+    { label: "Dividir en varios PDF…", icon: <Scissors size={16} aria-hidden="true" />, run: () => setDialog("split"), disabled: pages.length < 2 },
+    { label: "Propiedades del documento…", icon: <Info size={16} aria-hidden="true" />, run: () => setDialog("props") },
+  ];
+
+  const decor = useMemo(
+    () => ({ header: state.doc.header, watermark: state.doc.watermark, file: stripExt(docName), date: todayLabel() }),
+    [state.doc.header, state.doc.watermark, docName],
+  );
+
   const goToAnn = useCallback((id: string) => {
     const a = state.anns.find((x) => x.id === id);
     if (!a) return;
@@ -995,7 +1172,8 @@ export default function App() {
       multiple
       hidden
       onChange={(e) => {
-        if (e.target.files?.length) openFiles(e.target.files);
+        if (e.target.files?.length) openFiles(e.target.files, insertAt.current);
+        insertAt.current = undefined;
         e.target.value = "";
       }}
     />
@@ -1061,9 +1239,10 @@ export default function App() {
         onSearch={() => (searchOpen ? closeSearch() : openSearch())}
         comments={{ open: showComments, count: comments.length }}
         onComments={() => setShowComments((v) => !v)}
+        docMenu={docMenu}
       />
 
-      <div className="workspace" data-panel={view === "read" && showComments} data-search={view === "read" && searchOpen}>
+      <div className="workspace" data-panel={view === "read" && (showComments || showBookmarks)} data-search={view === "read" && searchOpen}>
         {pages.length === 0 ? (
           <div className="desk desk-empty">
             <div className="empty">
@@ -1111,6 +1290,7 @@ export default function App() {
               ocr={state.ocr}
               fontsReady={fontsReady}
               hits={hitsByPage}
+              decor={decor}
             />
             <FormBar
               open={!propsCtx && formFields > 0}
@@ -1167,6 +1347,20 @@ export default function App() {
                 setNoteFocus(null);
               }}
             />
+            <BookmarksPanel
+              open={showBookmarks}
+              bookmarks={state.doc.bookmarks}
+              pages={pages}
+              current={curIndex}
+              focusId={bookmarkFocus}
+              onAdd={addBookmark}
+              onChange={(bookmarks) => dispatch({ type: "setDoc", patch: { bookmarks } })}
+              onGo={(id) => desk.current?.scrollTo(id)}
+              onClose={() => {
+                setShowBookmarks(false);
+                setBookmarkFocus(null);
+              }}
+            />
           </>
         ) : (
           <div className="desk desk-grid">
@@ -1209,6 +1403,7 @@ export default function App() {
       <SelectionBar
         count={selected.length}
         onRotate={(d) => dispatch({ type: "rotate", ids: selected, delta: d })}
+        onDuplicate={() => duplicatePages(selected)}
         onExtract={() => save("selection")}
         onRemove={() => remove(selected)}
         onClear={() => dispatch({ type: "clearSelection" })}
@@ -1228,6 +1423,77 @@ export default function App() {
           setSigTarget(null);
         }}
         onPlace={placeSignature}
+      />
+      <CropDialog
+        open={dialog === "crop"}
+        pages={pages}
+        docs={docs}
+        current={curIndex}
+        selected={selected}
+        onClose={() => setDialog(null)}
+        onApply={(crops) => {
+          setDialog(null);
+          const n = Object.keys(crops).length;
+          const removing = Object.values(crops).every((c) => !c);
+          const version = state.version + 1;
+          dispatch({ type: "crop", crops });
+          notify({
+            message: removing
+              ? n === 1 ? "Se quitó el recorte de la página." : `Se quitó el recorte de ${n} páginas.`
+              : n === 1 ? "Página recortada." : `Se recortaron ${n} páginas.`,
+            action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+            version,
+          });
+        }}
+      />
+      <HeaderDialog
+        open={dialog === "header"}
+        value={state.doc.header}
+        doc={curPage && docs[curPage.docId]}
+        page={curPage}
+        index={curIndex}
+        total={pages.length}
+        file={stripExt(docName)}
+        onClose={() => setDialog(null)}
+        onApply={(header) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { header } });
+          notify({ message: header ? "Encabezado y pie listos en todas las páginas." : "Se quitaron el encabezado y el pie." });
+        }}
+      />
+      <WatermarkDialog
+        open={dialog === "watermark"}
+        value={state.doc.watermark}
+        doc={curPage && docs[curPage.docId]}
+        page={curPage}
+        index={curIndex}
+        total={pages.length}
+        onClose={() => setDialog(null)}
+        onApply={(watermark) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { watermark } });
+          notify({ message: watermark ? "Marca de agua lista en todas las páginas." : "Se quitó la marca de agua." });
+        }}
+      />
+      <SplitDialog
+        open={dialog === "split"}
+        pages={pages}
+        bookmarks={state.doc.bookmarks}
+        busy={splitBusy}
+        onClose={() => setDialog(null)}
+        onSplit={splitDoc}
+      />
+      <PropertiesDialog
+        open={dialog === "props"}
+        meta={state.doc.meta}
+        pages={pages.length}
+        file={docName}
+        onClose={() => setDialog(null)}
+        onApply={(meta) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { meta } });
+          notify({ message: "Propiedades guardadas. Se escriben en el PDF al descargarlo." });
+        }}
       />
       {input}
       {imagePicker}

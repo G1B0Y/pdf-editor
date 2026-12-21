@@ -1,6 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import type { PageRef, SourceDoc } from "../store";
-import { displaySize } from "../lib/pdf";
+import { pageView } from "../pages/geometry";
+import { pageFacts } from "../pages/decor";
+import { DecorLayer } from "../pages/DecorLayer";
+import type { HeaderFooter, Watermark } from "../pages/types";
 import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
 import type { Ann } from "../annotations/types";
@@ -35,6 +38,8 @@ type Props = {
   fontsReady: boolean;
   /** Words found by the search, by page. */
   hits: Map<string, SearchMark[]>;
+  /** Header, footer and watermark of the whole document, shown as they will print. */
+  decor: { header: HeaderFooter | null; watermark: Watermark | null; file: string; date: string };
 };
 
 const EMPTY: Ann[] = [];
@@ -42,7 +47,7 @@ const EMPTY: Ann[] = [];
 export type DeskHandle = { scrollTo: (id: string) => void };
 
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits, decor },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -125,10 +130,15 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
       <div className="desk-column" key={dealKey}>
         {pages.map((p, i) => {
           const doc = docs[p.docId];
-          const size = displaySize(doc.sizes[p.index], p.rotation);
-          const w = Math.round(size.width * scale);
-          const h = Math.round(size.height * scale);
-          const base = displaySize(doc.sizes[p.index], 0);
+          const v = pageView(doc.sizes[p.index], p.rotation, p.crop);
+          // The whole page is drawn; a crop shows only its part, the rest hidden by the paper's edge.
+          const fw = Math.round(v.full.width * scale);
+          const fh = Math.round(v.full.height * scale);
+          const k = fw / v.full.width;
+          const w = Math.round(v.seen.width * k);
+          const h = Math.round(v.seen.height * k);
+          const base = { width: v.base.width, height: v.base.height };
+          const facts = decor.header ? pageFacts(decor.header, i, pages.length, decor.date, decor.file) : null;
           return (
             <figure
               key={p.id}
@@ -138,14 +148,15 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
               data-deal={i < 4}
               style={{ "--i": i } as React.CSSProperties}
             >
-              <div className="paper paper-page" style={{ width: w, height: h }}>
-                <PageCanvas doc={doc} index={p.index} width={w} rotation={p.rotation} />
+              <div className="paper paper-page" data-cropped={!!p.crop} style={{ width: w, height: h }}>
+                <div className="paper-full" style={{ width: fw, height: fh, left: -Math.round(v.shown.x * k), top: -Math.round(v.shown.y * k) }}>
+                <PageCanvas doc={doc} index={p.index} width={fw} rotation={p.rotation} />
                 <FormLayer
                   doc={doc}
                   index={p.index}
                   W={base.width}
                   H={base.height}
-                  scale={w / size.width}
+                  scale={k}
                   rotation={p.rotation}
                   values={form.values}
                   onChange={form.onChange}
@@ -158,13 +169,23 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   pageId={p.id}
                   W={base.width}
                   H={base.height}
-                  scale={w / size.width}
+                  scale={k}
                   rotation={p.rotation}
                   anns={annsByPage.get(p.id) ?? EMPTY}
                   fontsReady={fontsReady}
                   control={control}
                   source={{ doc, index: p.index, ocr: ocr[`${p.docId}:${p.index}`] }}
                   searchHits={hits.get(p.id)}
+                />
+                </div>
+                <DecorLayer
+                  W={v.seen.width}
+                  H={v.seen.height}
+                  scale={k}
+                  header={decor.header}
+                  watermark={decor.watermark}
+                  facts={facts}
+                  fontsReady={fontsReady}
                 />
               </div>
               <figcaption className="page-num">

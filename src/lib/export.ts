@@ -2,8 +2,11 @@ import {
   BlendMode,
   LineCapStyle,
   PDFDocument,
+  PDFDict,
   PDFHexString,
   PDFName,
+  PDFNumber,
+  PDFRef,
   PDFString,
   type PDFFont,
   type PDFImage,
@@ -25,6 +28,9 @@ import {
 import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
 import { NOTE_SIZE, type Ann, type Box, type NoteAnn, type TextAnn } from "../annotations/types";
+import { EMPTY_SETTINGS, type Bookmark, type DocSettings } from "../pages/types";
+import { headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
+import { pageView } from "../pages/geometry";
 import { eraseText } from "../textedit/pdfPage";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import type { Fields, Ocr } from "../store";
@@ -39,13 +45,18 @@ export type BuildResult = { bytes: Uint8Array; fontFallback: boolean; flattenFai
 
 export type FormOptions = { fields: Fields; flatten: boolean; ocr?: Ocr };
 
+/** The document-wide parts: header and footer, watermark, bookmarks, properties. */
+export type DocOptions = { settings: DocSettings; date?: string };
+
 /** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
 export async function buildPdf(
   pages: PageRef[],
   docs: Record<string, SourceDoc>,
   anns: Ann[] = [],
   form: FormOptions = { fields: {}, flatten: false },
+  docOptions: DocOptions = { settings: EMPTY_SETTINGS },
 ): Promise<BuildResult> {
+  const settings = docOptions.settings;
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
   const fonts = new Map<string, PDFFont>();
@@ -98,8 +109,15 @@ export async function buildPdf(
     copies.set(docId, copied);
   }
   const taken = new Map<string, number>();
+  const pageRefs = new Map<string, PDFRef>();
+  const first = pages[0] && docs[pages[0].docId];
+  const fileName = first ? stripExt(first.name) : "";
+  const date = docOptions.date ?? todayLabel();
+  const decorFonts: DecorFonts = {};
+  if (settings.header) decorFonts.header = await getFont({ font: settings.header.font, bold: false, italic: false } as TextAnn);
+  if (settings.watermark?.text.trim()) decorFonts.watermark = await getFont({ font: "sans", bold: true, italic: false } as TextAnn);
 
-  for (const ref of pages) {
+  for (const [i, ref] of pages.entries()) {
     const n = taken.get(ref.docId) ?? 0;
     taken.set(ref.docId, n + 1);
     const copy = copies.get(ref.docId)![n];
@@ -116,12 +134,27 @@ export async function buildPdf(
       const covers = takeOutReplaced(copy, list, size.rotate);
       await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage, getOcrFont }, covers, hidden);
     }
+    // Cropping last: annotations are placed on the whole page.
+    if (ref.crop) applyCrop(copy, size.rotate, ref.crop, displaySize(size, 0).height);
+    const facts = settings.header ? pageFacts(settings.header, i, pages.length, date, fileName) : null;
+    if (facts || decorFonts.watermark) {
+      const seen = pageView(size, ref.rotation, ref.crop).seen;
+      drawDecor(copy, size.rotate + ref.rotation, seen.width, seen.height, settings, facts, decorFonts);
+    }
+    pageRefs.set(ref.id, copy.ref);
   }
+
+  writeOutline(out, settings.bookmarks, pageRefs);
 
   if (!form.flatten || flattenFailed) rebuildForm(out, [...sources.values()].filter(hasForm));
 
-  const first = pages[0] && docs[pages[0].docId];
-  if (first) out.setTitle(stripExt(first.name));
+  const meta = settings.meta;
+  const title = meta.title.trim() || fileName;
+  if (title) out.setTitle(title, { showInWindowTitleBar: !!meta.title.trim() });
+  if (meta.author.trim()) out.setAuthor(meta.author.trim());
+  if (meta.subject.trim()) out.setSubject(meta.subject.trim());
+  const keywords = meta.keywords.split(/[,;]/).map((k) => k.trim()).filter(Boolean);
+  if (keywords.length) out.setKeywords(keywords);
   out.setProducer("Pliego");
   out.setCreator("Pliego");
   return { bytes: await out.save(), fontFallback, flattenFailed };
@@ -170,21 +203,11 @@ async function drawAnnotations(
   covers: Cover[] = [],
   hidden: TextLine[] = [],
 ) {
-  const box = page.getCropBox();
-  const x0 = box.x;
-  const y0 = box.y;
-  const x1 = box.x + box.width;
-  const y1 = box.y + box.height;
-  const m: Record<number, [number, number, number, number, number, number]> = {
-    0: [1, 0, 0, 1, x0, y0],
-    90: [0, 1, -1, 0, x1, y0],
-    180: [-1, 0, 0, -1, x1, y1],
-    270: [0, -1, 1, 0, x0, y1],
-  };
+  const matrix = spaceMatrix(page, rotate);
   const H = size.height;
   const Y = (y: number) => H - y;
 
-  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...m[((rotate % 360) + 360) % 360]));
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrix));
 
   if (hidden.length) {
     const font = await load.getOcrFont();
@@ -301,7 +324,7 @@ async function drawAnnotations(
         break;
       }
       case "note":
-        addNote(page, a, (x, y) => apply(m[((rotate % 360) + 360) % 360], x, Y(y)));
+        addNote(page, a, (x, y) => apply(matrix, x, Y(y)));
         break;
       case "text": {
         const font = await load.getFont(a);
@@ -325,6 +348,132 @@ async function drawAnnotations(
 const STAMP_OPACITY = 0.92;
 
 type Matrix = [number, number, number, number, number, number];
+
+/**
+ * The matrix that takes a page as seen (y up, origin at the bottom-left of what shows) onto its PDF
+ * coordinates, for a page shown turned by `rotate` degrees: drawing in it lands where it shows.
+ */
+function spaceMatrix(page: PDFPage, rotate: number): Matrix {
+  const box = page.getCropBox();
+  const x0 = box.x;
+  const y0 = box.y;
+  const x1 = box.x + box.width;
+  const y1 = box.y + box.height;
+  switch (((rotate % 360) + 360) % 360) {
+    case 90:
+      return [0, 1, -1, 0, x1, y0];
+    case 180:
+      return [-1, 0, 0, -1, x1, y1];
+    case 270:
+      return [0, -1, 1, 0, x0, y1];
+    default:
+      return [1, 0, 0, 1, x0, y0];
+  }
+}
+
+/** Keeps only the cropped part of a page: its crop box becomes that part, in PDF coordinates. */
+function applyCrop(page: PDFPage, rotate: number, crop: Box, H: number) {
+  const m = spaceMatrix(page, rotate);
+  const corners = [
+    apply(m, crop.x, H - crop.y),
+    apply(m, crop.x + crop.w, H - crop.y - crop.h),
+  ];
+  const x = Math.min(corners[0][0], corners[1][0]);
+  const y = Math.min(corners[0][1], corners[1][1]);
+  const w = Math.abs(corners[0][0] - corners[1][0]);
+  const h = Math.abs(corners[0][1] - corners[1][1]);
+  page.setCropBox(x, y, w, h);
+  // Other boxes may not stick out of the crop, or some readers show the cut-off part again.
+  for (const name of ["TrimBox", "BleedBox", "ArtBox"]) page.node.delete(PDFName.of(name));
+}
+
+type DecorFonts = { header?: PDFFont; watermark?: PDFFont };
+
+/** Header, footer and watermark, drawn on the page as seen (after any crop and turn). */
+function drawDecor(page: PDFPage, rotate: number, W: number, H: number, settings: DocSettings, facts: PageFacts | null, fonts: DecorFonts) {
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...spaceMatrix(page, rotate)));
+  const wm = settings.watermark && fonts.watermark ? settings.watermark : null;
+  if (wm) {
+    const font = fonts.watermark!;
+    const layout = watermarkLayout(wm, W, H, (t, s) => font.widthOfTextAtSize(safeText(font, t), s));
+    if (layout) {
+      const rad = (layout.angle * Math.PI) / 180;
+      // The text starts half its width back from the centre and a little below it, both along its own direction.
+      const dx = -layout.width / 2;
+      const dy = -layout.size * 0.36;
+      const cx = layout.cx;
+      const cy = H - layout.cy;
+      page.drawText(safeText(font, layout.text), {
+        x: cx + dx * Math.cos(rad) - dy * Math.sin(rad),
+        y: cy + dx * Math.sin(rad) + dy * Math.cos(rad),
+        size: layout.size,
+        font,
+        color: hex(wm.color),
+        opacity: wm.opacity,
+        rotate: degrees(layout.angle),
+      });
+    }
+  }
+  const header = settings.header;
+  if (header && facts && fonts.header) {
+    const font = fonts.header;
+    for (const l of headerLines(header, facts, W, H, (t, s) => font.widthOfTextAtSize(safeText(font, t), s))) {
+      page.drawText(safeText(font, l.text), { x: l.x, y: H - l.y, size: l.size, font, color: hex(header.color) });
+    }
+  }
+  page.pushOperators(popGraphicsState());
+}
+
+/** Characters the font lacks become "?", rather than breaking the file. */
+function safeText(font: PDFFont, text: string) {
+  const chars = new Set(font.getCharacterSet());
+  return [...text].map((ch) => (chars.has(ch.codePointAt(0)!) ? ch : "?")).join("");
+}
+
+/**
+ * The bookmarks as the PDF's outline. Levels deeper than the one before plus one are pulled up,
+ * so every entry has a parent; entries of pages that are gone are left out.
+ */
+function writeOutline(out: PDFDocument, bookmarks: Bookmark[], refs: Map<string, PDFRef>) {
+  const list = bookmarks.filter((b) => refs.has(b.pageId) && b.title.trim());
+  if (!list.length) return;
+  const ctx = out.context;
+  type Node = { b: Bookmark; ref: PDFRef; dict: PDFDict; children: Node[] };
+  const root = { ref: ctx.nextRef(), children: [] as Node[] };
+  const stack: Array<{ level: number; children: Node[]; ref: PDFRef }> = [{ level: -1, children: root.children, ref: root.ref }];
+  for (const b of list) {
+    while (stack.length > 1 && stack.at(-1)!.level >= b.level) stack.pop();
+    const parent = stack.at(-1)!;
+    const node: Node = { b, ref: ctx.nextRef(), dict: ctx.obj({}), children: [] };
+    node.dict.set(PDFName.of("Title"), PDFHexString.fromText(b.title.trim()));
+    node.dict.set(PDFName.of("Parent"), parent.ref);
+    node.dict.set(PDFName.of("Dest"), ctx.obj([refs.get(b.pageId)!, PDFName.of("Fit")]));
+    parent.children.push(node);
+    stack.push({ level: Math.min(b.level, parent.level + 1), children: node.children, ref: node.ref });
+  }
+  const count = (nodes: Node[]): number => nodes.reduce((n, x) => n + 1 + count(x.children), 0);
+  const link = (nodes: Node[]) => {
+    nodes.forEach((n, i) => {
+      if (i > 0) n.dict.set(PDFName.of("Prev"), nodes[i - 1].ref);
+      if (i < nodes.length - 1) n.dict.set(PDFName.of("Next"), nodes[i + 1].ref);
+      if (n.children.length) {
+        n.dict.set(PDFName.of("First"), n.children[0].ref);
+        n.dict.set(PDFName.of("Last"), n.children.at(-1)!.ref);
+        // Positive: open, showing all of its entries.
+        n.dict.set(PDFName.of("Count"), PDFNumber.of(count(n.children)));
+        link(n.children);
+      }
+      ctx.assign(n.ref, n.dict);
+    });
+  };
+  link(root.children);
+  ctx.assign(
+    root.ref,
+    ctx.obj({ Type: "Outlines", First: root.children[0].ref, Last: root.children.at(-1)!.ref, Count: count(root.children) }),
+  );
+  out.catalog.set(PDFName.of("Outlines"), root.ref);
+  out.catalog.set(PDFName.of("PageMode"), PDFName.of("UseOutlines"));
+}
 
 function apply([a, b, c, d, e, f]: Matrix, x: number, y: number): [number, number] {
   return [a * x + c * y + e, b * x + d * y + f];
@@ -404,8 +553,8 @@ export function stripExt(name: string) {
   return name.replace(/\.pdf$/i, "");
 }
 
-export function downloadBytes(bytes: Uint8Array, filename: string) {
-  const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
+export function downloadBytes(bytes: Uint8Array, filename: string, type = "application/pdf") {
+  const blob = new Blob([bytes as BlobPart], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

@@ -4,6 +4,7 @@ import type { PageSize } from "./lib/pdf";
 import type { Ann } from "./annotations/types";
 import type { FieldValue } from "./forms/fields";
 import type { TextLine } from "./textedit/lines";
+import { EMPTY_SETTINGS, type Bookmark, type Crop, type DocSettings, type Meta, type SourceBookmark } from "./pages/types";
 
 export type SourceDoc = {
   id: string;
@@ -15,6 +16,11 @@ export type SourceDoc = {
   sizes: PageSize[];
   /** pdf-lib's parse of the same bytes, started in the background when the file opens. */
   lib: Promise<PDFDocument>;
+  /** The file's own bookmarks and properties, read when it opens. */
+  outline?: SourceBookmark[];
+  info?: Partial<Meta>;
+  /** A page Pliego made itself: it names nothing and is never a scan. */
+  blank?: boolean;
 };
 
 /** One page as it sits in the document being built: where it comes from and how far it was turned. */
@@ -23,6 +29,8 @@ export type PageRef = {
   docId: string;
   index: number;
   rotation: number;
+  /** The part of the page kept, if it was cropped. */
+  crop?: Crop;
 };
 
 /** Everything undo and redo step through. */
@@ -32,7 +40,7 @@ export type Fields = Record<string, FieldValue>;
 /** Text read by OCR from scanned pages, by "docId:index". */
 export type Ocr = Record<string, TextLine[]>;
 
-export type Snapshot = { pages: PageRef[]; anns: Ann[]; fields: Fields; ocr: Ocr };
+export type Snapshot = { pages: PageRef[]; anns: Ann[]; fields: Fields; ocr: Ocr; doc: DocSettings };
 
 export type State = {
   docs: Record<string, SourceDoc>;
@@ -41,6 +49,8 @@ export type State = {
   anns: Ann[];
   fields: Fields;
   ocr: Ocr;
+  /** Header and footer, watermark, bookmarks and properties of the whole document. */
+  doc: DocSettings;
   past: Snapshot[];
   future: Snapshot[];
   selected: string[];
@@ -54,10 +64,11 @@ export type State = {
 };
 
 /** Changes exist if pages or annotations differ from the saved ones; undoing back to them clears it. */
-export const isDirty = (s: State) => s.pages !== s.saved.pages || s.anns !== s.saved.anns || s.fields !== s.saved.fields || s.ocr !== s.saved.ocr;
+export const isDirty = (s: State) =>
+  s.pages !== s.saved.pages || s.anns !== s.saved.anns || s.fields !== s.saved.fields || s.ocr !== s.saved.ocr || s.doc !== s.saved.doc;
 
 // The saved snapshot shares the very same (empty) values: nothing open means nothing unsaved.
-const EMPTY: Snapshot = { pages: [], anns: [], fields: {}, ocr: {} };
+const EMPTY: Snapshot = { pages: [], anns: [], fields: {}, ocr: {}, doc: EMPTY_SETTINGS };
 
 export const initialState: State = {
   docs: {},
@@ -77,6 +88,11 @@ export type Action =
   | { type: "move"; ids: string[]; delta: -1 | 1 }
   | { type: "rotate"; ids: string[]; delta: 90 | -90 }
   | { type: "remove"; ids: string[] }
+  /** Copies of pages, each right after its original, with their annotations. */
+  | { type: "duplicate"; ids: string[] }
+  /** A crop for each page named; null takes it away. */
+  | { type: "crop"; crops: Record<string, Crop | null> }
+  | { type: "setDoc"; patch: Partial<DocSettings> }
   | { type: "undo"; ifVersion?: number }
   | { type: "redo" }
   | { type: "select"; id: string; mode: "single" | "toggle" | "range" }
@@ -97,7 +113,7 @@ const HISTORY_LIMIT = 100;
 let seq = 0;
 export const uid = (p: string) => `${p}${(++seq).toString(36)}${Date.now().toString(36).slice(-4)}`;
 
-const snap = (s: State): Snapshot => ({ pages: s.pages, anns: s.anns, fields: s.fields, ocr: s.ocr });
+const snap = (s: State): Snapshot => ({ pages: s.pages, anns: s.anns, fields: s.fields, ocr: s.ocr, doc: s.doc });
 
 function commit(state: State, pages: PageRef[], extra: Partial<State> = {}): State {
   return {
@@ -115,17 +131,43 @@ export function reducer(state: State, action: Action): State {
     case "add": {
       const docs = { ...state.docs };
       const added: PageRef[] = [];
+      const marks: Bookmark[] = [];
       for (const d of action.docs) {
         docs[d.id] = d;
-        d.sizes.forEach((_, index) => added.push({ id: uid("p"), docId: d.id, index, rotation: 0 }));
+        const ids = d.sizes.map(() => uid("p"));
+        ids.forEach((id, index) => added.push({ id, docId: d.id, index, rotation: 0 }));
+        // The file's own bookmarks come along, pointing at its pages.
+        for (const b of d.outline ?? []) if (ids[b.index]) marks.push({ id: uid("b"), title: b.title, pageId: ids[b.index], level: b.level });
       }
       const at = action.at ?? state.pages.length;
       const pages = [...state.pages.slice(0, at), ...added, ...state.pages.slice(at)];
+      // Bookmarks of pages put in the middle go in the middle too, in page order.
+      const order = new Map(pages.map((p, i) => [p.id, i]));
+      const before = state.doc.bookmarks.filter((b) => (order.get(b.pageId) ?? Infinity) < at);
+      const after = state.doc.bookmarks.filter((b) => !before.includes(b));
+      const bookmarks = marks.length ? [...before, ...marks, ...after] : state.doc.bookmarks;
       // The very first file is a starting point, not an edit: nothing to undo or download yet.
       if (state.pages.length === 0) {
-        return { ...state, docs, pages, past: [], future: [], version: state.version + 1, saved: { pages, anns: state.anns, fields: state.fields, ocr: state.ocr }, selected: [], anchor: null };
+        const info = action.docs[0]?.info ?? {};
+        const doc: DocSettings = { ...state.doc, bookmarks, meta: { ...state.doc.meta, ...info } };
+        return {
+          ...state,
+          docs,
+          pages,
+          doc,
+          past: [],
+          future: [],
+          version: state.version + 1,
+          saved: { pages, anns: state.anns, fields: state.fields, ocr: state.ocr, doc },
+          selected: [],
+          anchor: null,
+        };
       }
-      return commit({ ...state, docs }, pages, { selected: added.map((p) => p.id), anchor: added[0]?.id ?? null });
+      return commit({ ...state, docs }, pages, {
+        selected: added.map((p) => p.id),
+        anchor: added[0]?.id ?? null,
+        doc: bookmarks === state.doc.bookmarks ? state.doc : { ...state.doc, bookmarks },
+      });
     }
     case "reorder": {
       const from = state.pages.findIndex((p) => p.id === action.activeId);
@@ -162,6 +204,41 @@ export function reducer(state: State, action: Action): State {
       const pages = state.pages.filter((p) => !set.has(p.id));
       if (pages.length === state.pages.length) return state;
       return commit(state, pages, { selected: [], anchor: null });
+    }
+    case "duplicate": {
+      const set = new Set(action.ids);
+      if (!state.pages.some((p) => set.has(p.id))) return state;
+      const pages: PageRef[] = [];
+      const anns: Ann[] = [];
+      const copies: string[] = [];
+      for (const p of state.pages) {
+        pages.push(p);
+        if (!set.has(p.id)) continue;
+        const copy = { ...p, id: uid("p") };
+        pages.push(copy);
+        copies.push(copy.id);
+        for (const a of state.anns) if (a.pageId === p.id) anns.push({ ...a, id: uid("a"), pageId: copy.id } as Ann);
+      }
+      return commit(state, pages, { anns: anns.length ? [...state.anns, ...anns] : state.anns, selected: copies, anchor: copies[0] });
+    }
+    case "crop": {
+      let changed = false;
+      const pages = state.pages.map((p) => {
+        if (!(p.id in action.crops)) return p;
+        const crop = action.crops[p.id];
+        if (!crop && !p.crop) return p;
+        changed = true;
+        const next = { ...p };
+        if (crop) next.crop = crop;
+        else delete next.crop;
+        return next;
+      });
+      return changed ? commit(state, pages) : state;
+    }
+    case "setDoc": {
+      const doc = { ...state.doc, ...action.patch };
+      if ((Object.keys(action.patch) as (keyof DocSettings)[]).every((k) => JSON.stringify(doc[k]) === JSON.stringify(state.doc[k]))) return state;
+      return commit(state, state.pages, { doc });
     }
     case "undo": {
       const prev = state.past.at(-1);
