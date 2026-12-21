@@ -1,3 +1,4 @@
+import type { Cleanup } from "../security/sanitize";
 import type { Box } from "../annotations/types";
 
 /** Where a line of a header or footer sits on the page. */
@@ -37,17 +38,45 @@ export type Bookmark = { id: string; title: string; pageId: string; level: numbe
 
 export type Meta = { title: string; author: string; subject: string; keywords: string };
 
+/** What can be done with a protected file without its owner password. */
+export type Permissions = {
+  print: "high" | "low" | "none";
+  copy: boolean;
+  edit: boolean;
+  annotate: boolean;
+  fillForms: boolean;
+  assemble: boolean;
+};
+
+export const ALL_PERMISSIONS: Permissions = { print: "high", copy: true, edit: true, annotate: true, fillForms: true, assemble: true };
+
+/**
+ * How the downloaded file is protected: a password to open it, limits on what can be done with it,
+ * or both. Kept in memory only, never stored.
+ */
+export type Security = {
+  /** Asked to open the file; empty: it opens without one. */
+  userPassword: string;
+  /** Lifts the limits; empty: none can lift them. */
+  ownerPassword: string;
+  /** Null: no limits. */
+  permissions: Permissions | null;
+};
+
 /** What belongs to the document as a whole rather than to one page. */
 export type DocSettings = {
   header: HeaderFooter | null;
   watermark: Watermark | null;
   bookmarks: Bookmark[];
   meta: Meta;
+  security: Security | null;
+  /** Hidden data taken out on download. */
+  cleanup: Cleanup | null;
 };
 
 export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };
 
-export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bookmarks: [], meta: EMPTY_META };
+export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bookmarks: [], meta: EMPTY_META, security: null, cleanup: null };
 
 export const DEFAULT_HEADER: HeaderFooter = {
   slots: { tl: "", tc: "", tr: "", bl: "", bc: "{n}", br: "" },

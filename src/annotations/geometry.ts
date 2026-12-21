@@ -55,6 +55,7 @@ export function translate(a: Ann, dx: number, dy: number): Ann {
     case "highlight":
     case "underline":
     case "strike":
+    case "redact":
       return { ...a, x: a.x + dx, y: a.y + dy, ...(a.rects && { rects: a.rects.map((r) => ({ ...r, x: r.x + dx, y: r.y + dy })) }) };
     default:
       return { ...a, x: a.x + dx, y: a.y + dy };
@@ -81,6 +82,7 @@ export function fitTo(a: Ann, from: Box, to: Box): Ann {
     case "highlight":
     case "underline":
     case "strike":
+    case "redact":
       return {
         ...a,
         ...to,

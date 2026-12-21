@@ -17,11 +17,11 @@ export const mul = (m: Matrix, n: Matrix): Matrix => [
   m[4] * n[1] + m[5] * n[3] + n[5],
 ];
 export const apply = (m: Matrix, x: number, y: number) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
-const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+export const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 
 /* ---------------- Tokenizer ---------------- */
 
-type Tok =
+export type Tok =
   | { t: "num"; v: number; s: number; e: number }
   | { t: "name"; v: string; s: number; e: number }
   | { t: "str"; v: Uint8Array; s: number; e: number }
@@ -32,7 +32,7 @@ type Tok =
 const WS = new Set([0, 9, 10, 12, 13, 32]);
 const DELIM = new Set([40, 41, 60, 62, 91, 93, 123, 125, 47, 37]);
 
-class Lexer {
+export class Lexer {
   i = 0;
   constructor(public b: Uint8Array) {}
 
@@ -172,7 +172,7 @@ class Lexer {
   }
 }
 
-function latin1(b: Uint8Array) {
+export function latin1(b: Uint8Array) {
   let s = "";
   for (const c of b) s += String.fromCharCode(c);
   return s;

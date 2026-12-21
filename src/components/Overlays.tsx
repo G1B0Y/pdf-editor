@@ -224,6 +224,7 @@ export function ShortcutsDialog({ open, onClose, mod }: { open: boolean; onClose
     ["Editar el texto del PDF", [["E"]]],
     ["Texto nuevo", [["T"]]],
     ["Resaltar, subrayar y tachar", [["H"], ["S"], ["X"]]],
+    ["Censurar", [["B"]]],
     ["Nota", [["N"]]],
     ["Sello", [["L"]]],
     ["Dibujar", [["D"]]],

@@ -4,7 +4,7 @@ import { uid } from "../store";
 import { makeReplacement, pageTargets, type Target } from "../textedit/replace";
 import type { TextLine } from "../textedit/lines";
 import type { Ann, Box, MarkKind, NoteAnn, StampAnn, TextAnn, TextSel, Tool, ToolProps } from "./types";
-import { LINE_HEIGHT, MARK_KINDS, NOTE_SIZE, isMark, onText } from "./types";
+import { LINE_HEIGHT, MARK_KINDS, NOTE_SIZE, REDACT_COLOR, isMark, onText } from "./types";
 import {
   arrowHead,
   bbox,
@@ -310,12 +310,13 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     if (isMarkTool(tool)) {
       const anchor = glyphs ? glyphAt(glyphs, p.x, p.y, true) : -1;
       if (anchor >= 0 && glyphs) {
-        const color = tool === "highlight" ? props.marker : props.color;
+        const color = tool === "highlight" ? props.marker : tool === "redact" ? REDACT_COLOR : props.color;
         const ann = marked({ ...base, kind: tool, x: 0, y: 0, w: 0, h: 0, color }, glyphs, anchor, anchor);
         setDrag({ mode: "mark", ann, start: p, anchor, moved: false });
         return;
       }
-      if (tool !== "highlight") return;
+      // The highlighter and redaction also take a free box: over a picture, a scan, anything.
+      if (tool !== "highlight" && tool !== "redact") return;
     }
     if (tool === "note") {
       const note: NoteAnn = {
@@ -358,6 +359,9 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         break;
       case "highlight":
         ann = { ...base, kind: "highlight", x: p.x, y: p.y, w: 0, h: 0, color: props.marker };
+        break;
+      case "redact":
+        ann = { ...base, kind: "redact", x: p.x, y: p.y, w: 0, h: 0, color: REDACT_COLOR };
         break;
       case "arrow":
         ann = { ...base, kind: "arrow", x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: props.color, width: props.width };
@@ -434,14 +438,14 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       } else {
         let w = p.x - s.x;
         let h = p.y - s.y;
-        if (e.shiftKey && a.kind !== "highlight") {
+        if (e.shiftKey && a.kind !== "highlight" && a.kind !== "redact") {
           const m = Math.max(Math.abs(w), Math.abs(h));
           w = Math.sign(w || 1) * m;
           h = Math.sign(h || 1) * m;
         }
         next = { ...a, x: Math.min(s.x, s.x + w), y: Math.min(s.y, s.y + h), w: Math.abs(w), h: Math.abs(h) } as Ann;
         // A flat stroke of the highlighter marks a line's height, as a real marker would.
-        if (next.kind === "highlight" && next.h * scale < 6) next = { ...next, y: s.y - 7, h: 14 };
+        if ((next.kind === "highlight" || next.kind === "redact") && next.h * scale < 6) next = { ...next, y: s.y - 7, h: 14 };
       }
       setDrag({ ...drag, ann: next });
     } else if (drag.mode === "move") {
@@ -496,11 +500,11 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         if (a.kind === "arrow") {
           control.dispatch({ type: "addAnn", ann: { ...a, x2: a.x1 + 96, y2: a.y1 } });
         } else {
-          const size = a.kind === "highlight" ? { w: 120, h: 16 } : { w: 96, h: 64 };
+          const size = a.kind === "highlight" || a.kind === "redact" ? { w: 120, h: 16 } : { w: 96, h: 64 };
           control.dispatch({ type: "addAnn", ann: { ...a, ...size } as Ann });
         }
       } else control.dispatch({ type: "addAnn", ann: a });
-      if (a.kind !== "highlight") control.onPlaced();
+      if (a.kind !== "highlight" && a.kind !== "redact") control.onPlaced();
       return;
     }
     if (d.mode === "move" && !d.moved) return;
@@ -651,6 +655,14 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
                 <g key={a.id} fill="none" stroke={a.color} strokeWidth={a.width} strokeLinecap="round" strokeLinejoin="round">
                   {a.paths.map((p, i) => (
                     <path key={i} d={smoothPath(p)} />
+                  ))}
+                </g>
+              );
+            case "redact":
+              return (
+                <g key={a.id} className="ann-redact" fill={a.color}>
+                  {(a.rects ?? [{ x: a.x, y: a.y, w: a.w, h: a.h }]).map((r, i) => (
+                    <rect key={i} x={r.x} y={r.y} width={r.w} height={r.h} />
                   ))}
                 </g>
               );

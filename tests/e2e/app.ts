@@ -11,8 +11,8 @@ export const fixturePath = (name: string) => fileURLToPath(new URL(`../fixtures/
 export const fixtureBytes = (name: string) => new Uint8Array(readFileSync(fixturePath(name)));
 
 /** Text of every page, as a PDF reader extracts it. */
-export async function pdfTexts(bytes: Uint8Array) {
-  const doc = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0 }).promise;
+export async function pdfTexts(bytes: Uint8Array, password?: string) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, password }).promise;
   const out: string[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const tc = await (await doc.getPage(i)).getTextContent();

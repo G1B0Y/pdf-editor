@@ -44,7 +44,7 @@ test.describe("Menú Documento", () => {
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("menuitem", { name: "Insertar otro PDF aquí" })).toBeFocused();
     await page.keyboard.press("End");
-    await expect(page.getByRole("menuitem", { name: "Propiedades del documento…" })).toBeFocused();
+    await expect(page.getByRole("menuitem", { name: "Firmar digitalmente…" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("menuitem").first()).toBeFocused();
     expect(await axe(page)).toEqual([]);

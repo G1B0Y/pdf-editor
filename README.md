@@ -57,6 +57,14 @@ Todo está en el menú **Documento** de la barra superior.
 - **Incluidas:** Liberation Sans, Serif y Mono (licencia OFL). Tienen las mismas medidas que Arial, Times New Roman y Courier New, y admiten tildes, ñ y signos de apertura.
 - **De tu equipo:** en Chrome y Edge, elige "Usar las fuentes de mi equipo…" en la lista de fuentes y da permiso. Pliego usa tus fuentes instaladas (Arial, Calibri…) y las incrusta en el PDF al descargar; los archivos de fuente no salen de tu computadora.
 
+## Fase 8: seguridad
+
+- **Proteger con contraseña** (menú Documento): una contraseña para abrir el PDF y, si quieres, límites a lo que se puede hacer con él (imprimir, copiar, cambiar, comentar, rellenar formularios, ordenar páginas) con su propia contraseña. Se cifra con AES de 256 bits al descargar. Un PDF que abriste con contraseña se descarga con la misma, y el candado junto al nombre lo recuerda.
+- **Censurar** (`B`): marca texto o dibuja una zona. Al descargar, lo que hay debajo se borra del archivo para siempre, letra por letra: el resto de la línea queda en su lugar y en su lugar aparece un recuadro negro. Si debajo hay una imagen o un escaneo, esa página se vuelve una imagen con lo censurado en negro, y el texto que queda sigue siendo buscable. También se quitan los comentarios, enlaces y campos que toque.
+- **Buscar datos personales:** en la búsqueda (`Ctrl F`), elige **Datos personales** (o solo correos, teléfonos, DNI, RUC o tarjetas) y pulsa **Censurar todos**. Los RUC y las tarjetas se comprueban con su dígito de control.
+- **Quitar datos ocultos:** muestra lo que el PDF guarda sin que se vea (propiedades, comentarios y adjuntos de otros, scripts y acciones automáticas, texto invisible, datos privados de programas) y quita lo que elijas al descargar.
+- **Firmar digitalmente:** con tu certificado (.p12 o .pfx) o con uno nuevo que puedes guardar para volver a firmar. La firma puede verse en la página o no, lleva motivo y lugar, y Adobe, poppler y otros lectores la validan. Al abrir un PDF firmado, Pliego comprueba sus firmas (RSA y ECDSA) y dice si el documento cambió después.
+
 ## Fase 3: editar el texto del PDF
 
 Con **Editar texto del PDF** (`E`) cada línea o párrafo de la página se marca suavemente. Pulsa uno para cambiarlo:
@@ -136,4 +144,4 @@ GitHub Actions corre `.github/workflows/check.yml` con cada push y guarda el inf
 
 ## Tecnologías
 
-React + TypeScript + Vite, [pdf.js](https://mozilla.github.io/pdf.js/) para mostrar las páginas, [pdf-lib](https://pdf-lib.js.org/) para escribir el PDF final, [tesseract.js](https://tesseract.projectnaptha.com/) para el OCR (licencia Apache 2.0, servido por la propia app) [dnd-kit](https://dndkit.com/) para arrastrar y [fflate](https://github.com/101arrowz/fflate) para el ZIP de las partes. Tipografía: Schibsted Grotesk.
+React + TypeScript + Vite, [pdf.js](https://mozilla.github.io/pdf.js/) para mostrar las páginas, [pdf-lib](https://pdf-lib.js.org/) para escribir el PDF final, [tesseract.js](https://tesseract.projectnaptha.com/) para el OCR (licencia Apache 2.0, servido por la propia app), [dnd-kit](https://dndkit.com/) para arrastrar, [fflate](https://github.com/101arrowz/fflate) para el ZIP de las partes y [node-forge](https://github.com/digitalbazaar/forge) para los certificados y las firmas digitales. Tipografía: Schibsted Grotesk.

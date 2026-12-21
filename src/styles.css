@@ -24,6 +24,9 @@
   --marker: #f3de45;
   --danger: #b3261e;
   --danger-wash: rgb(179 38 30 / 0.08);
+  /* Only for the state of a digital signature. */
+  --ok: #2e7d32;
+  --warn: #a15c00;
 
   --font: "Schibsted Grotesk Variable", "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
 
@@ -1214,6 +1217,7 @@ kbd {
 
 .dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 16px 24px 24px;
@@ -2041,6 +2045,21 @@ select.fm-input:not([multiple]) {
 .hide-sm {
 }
 
+/* On a phone the top bar keeps the mark of the logo and the actions; adding a PDF is in Documento. */
+@media (max-width: 480px) {
+  .topbar .wordmark-name,
+  .hide-xs {
+    display: none;
+  }
+  .topbar-end {
+    gap: 4px;
+  }
+  .topbar-end .group {
+    padding-right: 4px;
+    margin-right: 2px;
+  }
+}
+
 @media (max-width: 1600px) {
   .hide-md {
     display: none;
@@ -2343,6 +2362,29 @@ select.fm-input:not([multiple]) {
   outline-offset: 1px;
 }
 
+.search-mode {
+  height: 32px;
+  max-width: 168px;
+  margin-right: 4px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23535b69' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  font: inherit;
+  font-size: var(--t-13);
+  appearance: none;
+  text-overflow: ellipsis;
+}
+.search-mode:hover {
+  border-color: var(--line-strong);
+}
+.search-mode:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
 .search-status {
   min-width: 72px;
   padding: 0 8px;
@@ -2353,6 +2395,17 @@ select.fm-input:not([multiple]) {
 }
 .search-status[data-empty="true"] {
   color: var(--danger);
+}
+/* Short of room, the two mark buttons keep their icon and name it in a tooltip. */
+@media (max-width: 1280px) {
+  .search-mark {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .search-mark-label {
+    display: none;
+  }
 }
 
 @keyframes pop-in {
@@ -2556,8 +2609,15 @@ select.fm-input:not([multiple]) {
     width: auto;
     min-width: 0;
   }
-  .search-mark {
-    display: none;
+  .search-mode {
+    max-width: 116px;
+  }
+  .searchbar .icon-btn {
+    width: 32px;
+  }
+  .search-status {
+    min-width: 0;
+    padding: 0 4px;
   }
 }
 
@@ -2909,4 +2969,181 @@ select.fm-input:not([multiple]) {
     left: auto;
     max-width: calc(100vw - 16px);
   }
+}
+
+/* ---------- Security ---------- */
+
+.doc-lock {
+  margin-right: 4px;
+  color: var(--cyan-ink);
+  vertical-align: -1px;
+}
+.pw-pair {
+  align-items: end;
+}
+.pw-pair .f-number {
+  position: relative;
+}
+.pw-pair .f-number .f-input {
+  padding-right: 36px;
+}
+.pw-eye {
+  width: 30px;
+  height: 30px;
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.pw-error {
+  grid-column: 1 / -1;
+}
+.sec-limits {
+  padding-left: 26px;
+}
+
+/* ---------- Hidden data ---------- */
+
+.hidden-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hidden-row {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  cursor: pointer;
+}
+.hidden-row:hover {
+  background: var(--chrome-2);
+}
+.hidden-row input {
+  margin: 2px 0 0;
+}
+.hidden-row input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+.hidden-row:has(input:disabled) {
+  cursor: default;
+  color: var(--graphite);
+}
+.hidden-row:has(input:disabled):hover {
+  background: transparent;
+}
+.hidden-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.hidden-label {
+  font-size: var(--t-13);
+  font-weight: 600;
+}
+.hidden-count {
+  font-size: var(--t-12);
+  color: var(--ink-2);
+}
+.hidden-row:has(input:disabled) .hidden-label,
+.hidden-row:has(input:disabled) .hidden-count {
+  color: var(--graphite);
+  font-weight: 400;
+}
+.hidden-hint {
+  font-size: var(--t-12);
+  color: var(--graphite);
+}
+
+/* ---------- Digital signatures ---------- */
+
+.f-file {
+  font: inherit;
+  font-size: var(--t-13);
+}
+.f-file::file-selector-button {
+  height: 32px;
+  margin-right: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  font: inherit;
+  cursor: pointer;
+}
+.f-file:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.sig-list {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.sig-item {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.sig-icon {
+  margin-top: 1px;
+  color: var(--graphite);
+}
+.sig-item[data-status="valid"] .sig-icon {
+  color: var(--ok);
+}
+.sig-item[data-status="later"] .sig-icon {
+  color: var(--warn);
+}
+.sig-item[data-status="broken"] .sig-icon {
+  color: var(--danger);
+}
+.sig-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.sig-body p {
+  margin: 0;
+}
+.sig-name {
+  font-size: var(--t-15);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.sig-org {
+  font-weight: 400;
+  color: var(--graphite);
+}
+.sig-status {
+  font-size: var(--t-13);
+}
+.sig-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0;
+  font-size: var(--t-12);
+}
+.sig-facts dt {
+  color: var(--graphite);
+}
+.sig-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sig-who {
+  font-size: var(--t-12);
+  color: var(--graphite);
 }

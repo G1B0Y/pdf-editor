@@ -92,7 +92,7 @@ function userFromOwner(owner: Uint8Array, O: Uint8Array, R: number, n: number) {
 }
 
 /** Algorithm 2.B (revision 6): the iterated hash; revision 5 used plain SHA-256. */
-async function hash6(pw: Uint8Array, salt: Uint8Array, udata: Uint8Array, R: number) {
+export async function hash6(pw: Uint8Array, salt: Uint8Array, udata: Uint8Array, R: number) {
   let k = await sha(256, concat(pw, salt, udata));
   if (R === 5) return k;
   for (let round = 0; ; round++) {

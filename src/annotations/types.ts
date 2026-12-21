@@ -46,8 +46,11 @@ export type ShapeAnn = Base & Box & {
   fill: boolean;
 };
 
-/** Marks on the page's text: highlighted, underlined or struck through. */
-export type MarkKind = "highlight" | "underline" | "strike";
+/**
+ * Marks on the page's text: highlighted, underlined or struck through; or redacted
+ * (the text and anything under it is taken out of the file, and a box covers the place).
+ */
+export type MarkKind = "highlight" | "underline" | "strike" | "redact";
 
 export type MarkerAnn = Base &
   Box & {
@@ -120,6 +123,7 @@ export type Tool =
   | "highlight"
   | "underline"
   | "strike"
+  | "redact"
   | "note"
   | "ink"
   | "rect"
@@ -132,7 +136,10 @@ export type Tool =
 /** Text of the page chosen with the selection tool, to copy or mark. */
 export type TextSel = { pageId: string; rects: Box[]; text: string; dir: [number, number] };
 
-export const MARK_KINDS: readonly MarkKind[] = ["highlight", "underline", "strike"];
+/** Redaction boxes are black: what the downloaded file shows where the text was. */
+export const REDACT_COLOR = "#000000";
+
+export const MARK_KINDS: readonly MarkKind[] = ["highlight", "underline", "strike", "redact"];
 export const isMark = (a: Ann): a is MarkerAnn => (MARK_KINDS as readonly string[]).includes(a.kind);
 /** A mark that follows the page's text: it stays where its text is. */
 export const onText = (a: Ann): a is MarkerAnn & { rects: Box[] } => isMark(a) && !!a.rects;
@@ -232,6 +239,7 @@ export const TOOL_KEYS: Record<string, Tool> = {
   h: "highlight",
   s: "underline",
   x: "strike",
+  b: "redact",
   n: "note",
   d: "ink",
   u: "rect",

@@ -82,11 +82,11 @@ test.describe("Abrir archivos", () => {
     await expect(dialog).toBeHidden();
     await expect(page.locator(".docname")).toHaveText("con-clave.pdf");
     await app.waitForPages();
-    // The download is a normal PDF: no password, same text.
+    // The download keeps the password it was opened with, and the lock says so.
+    await expect(page.getByLabel("Se descarga con contraseña")).toBeVisible();
     const { bytes } = await app.downloadAll();
-    const pdf = await pdfLib(bytes);
-    expect(pdf.isEncrypted).toBe(false);
-    expect((await pdfTexts(bytes))[0]).toContain("Estudio Contable Andino");
+    await expect(pdfTexts(bytes)).rejects.toThrow(/password/i);
+    expect((await pdfTexts(bytes, "abc"))[0]).toContain("Estudio Contable Andino");
   });
 
   test("cancelar la contraseña deja la portada como estaba", async ({ app, page }) => {

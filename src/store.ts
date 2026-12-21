@@ -149,7 +149,10 @@ export function reducer(state: State, action: Action): State {
       // The very first file is a starting point, not an edit: nothing to undo or download yet.
       if (state.pages.length === 0) {
         const info = action.docs[0]?.info ?? {};
-        const doc: DocSettings = { ...state.doc, bookmarks, meta: { ...state.doc.meta, ...info } };
+        // A file that needed a password to open keeps asking for it.
+        const pw = action.docs[0]?.password;
+        const security = pw ? { userPassword: pw, ownerPassword: "", permissions: null } : state.doc.security;
+        const doc: DocSettings = { ...state.doc, bookmarks, meta: { ...state.doc.meta, ...info }, security };
         return {
           ...state,
           docs,

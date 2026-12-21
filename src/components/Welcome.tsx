@@ -74,7 +74,7 @@ export function Wordmark() {
           strokeLinecap="round"
         />
       </svg>
-      Pliego
+      <span className="wordmark-name">Pliego</span>
     </span>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bold, ClipboardCopy, Copy, Highlighter, Italic, MessageSquarePlus, RotateCcw, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
+import { EyeOff, Bold, ClipboardCopy, Copy, Highlighter, Italic, MessageSquarePlus, RotateCcw, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { canUseLocalFonts, fontLabel, localId } from "./fonts";
 import { FONT_SIZES, INK_COLORS, MARKER_COLORS, NOTE_COLORS, STAMPS, WIDTHS, type AnnKind, type MarkKind, type ToolProps } from "./types";
@@ -73,6 +73,10 @@ export function PropsBar(props: Props) {
           <Strikethrough size={16} aria-hidden="true" />
           Tachar
         </button>
+        <button type="button" className="pb-text" onClick={() => textActions.mark("redact")}>
+          <EyeOff size={16} aria-hidden="true" />
+          Censurar
+        </button>
         <span className="pb-sep" aria-hidden="true" />
         <button type="button" className="pb-text" onClick={textActions.comment}>
           <MessageSquarePlus size={16} aria-hidden="true" />
@@ -83,6 +87,15 @@ export function PropsBar(props: Props) {
   }
 
   const showCustom = custom || !STAMPS.some((x) => x.label === values.stamp);
+
+  if (ctx === "redact") {
+    return (
+      <div className="propsbar" data-state={state} role="toolbar" aria-label="Propiedades">
+        <EyeOff size={16} aria-hidden="true" className="pb-icon" />
+        <span className="pb-hint">Elige texto o dibuja una zona. Al descargar se borra del archivo para siempre y queda un recuadro negro.</span>
+      </div>
+    );
+  }
 
   if (ctx === "edittext") {
     return (

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Highlighter, X } from "lucide-react";
+import { ChevronDown, ChevronUp, EyeOff, Highlighter, X } from "lucide-react";
 import type { Ocr, PageRef, SourceDoc } from "../store";
 import { canvasMeasure, glyphsFromLines, pageGlyphs, type Glyph } from "../annotations/highlightText";
-import { indexPage, pageHits, type Hit, type PageText } from "./search";
+import { indexPage, pageHits, rangeHits, type Hit, type PageText } from "./search";
+import { findPersonal, PERSONAL_KINDS, type PersonalKind } from "./personal";
 
 type Props = {
   open: boolean;
@@ -12,7 +13,7 @@ type Props = {
   docs: Record<string, SourceDoc>;
   ocr: Ocr;
   onResults: (hits: Hit[], current: number) => void;
-  onMarkAll: (hits: Hit[]) => void;
+  onMarkAll: (hits: Hit[], how: "highlight" | "redact") => void;
   onClose: () => void;
 };
 
@@ -42,6 +43,8 @@ function pageIndex(doc: SourceDoc, index: number, ocr: Ocr) {
 export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkAll, onClose }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  /** Words typed, or one kind of personal data (or all of them). */
+  const [mode, setMode] = useState<"text" | "personal" | PersonalKind>("text");
   const [hits, setHits] = useState<Hit[]>([]);
   const [current, setCurrent] = useState(0);
   const [searching, setSearching] = useState<{ done: number; total: number } | null>(null);
@@ -59,7 +62,8 @@ export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkA
     if (!open) return;
     const id = ++run.current;
     const q = query.trim();
-    if (!q) {
+    const kinds = mode === "text" ? null : mode === "personal" ? PERSONAL_KINDS.map((k) => k.kind) : [mode];
+    if (!q && !kinds) {
       setHits([]);
       setSearching(null);
       return;
@@ -71,22 +75,23 @@ export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkA
         if (i % 8 === 0 && pages.length > 16) setSearching({ done: i, total: pages.length });
         const { glyphs, text } = await pageIndex(docs[p.docId], p.index, ocr);
         if (run.current !== id) return;
-        found.push(...pageHits(p.id, glyphs, text, q));
+        found.push(...(kinds ? rangeHits(p.id, glyphs, findPersonal(text, kinds)) : pageHits(p.id, glyphs, text, q)));
       }
       setSearching(null);
       setHits(found);
       setCurrent(0);
-    }, 180);
+    }, kinds ? 0 : 180);
     return () => clearTimeout(t);
-  }, [query, open, pages, docs, ocr]);
+  }, [query, mode, open, pages, docs, ocr]);
 
   useEffect(() => onResults(open ? hits : [], current), [hits, current, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
   const step = (d: 1 | -1) => hits.length && setCurrent((c) => (c + d + hits.length) % hits.length);
+  const asked = mode !== "text" || !!query.trim();
   const status = searching
     ? `Buscando… ${Math.round((searching.done / searching.total) * 100)} %`
-    : !query.trim()
+    : !asked
       ? ""
       : hits.length
         ? `${current + 1} de ${hits.length}`
@@ -94,6 +99,23 @@ export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkA
 
   return (
     <div className="searchbar" role="search">
+      <select
+        className="search-mode"
+        aria-label="Qué buscar"
+        value={mode}
+        onChange={(e) => {
+          setMode(e.target.value as typeof mode);
+          if (e.target.value === "text") requestAnimationFrame(() => input.current?.focus());
+        }}
+      >
+        <option value="text">Texto</option>
+        <option value="personal">Datos personales</option>
+        {PERSONAL_KINDS.map((k) => (
+          <option key={k.kind} value={k.kind}>
+            {k.label}
+          </option>
+        ))}
+      </select>
       <input
         ref={input}
         className="search-input"
@@ -101,6 +123,7 @@ export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkA
         aria-label="Buscar en el documento"
         placeholder="Buscar en el documento"
         value={query}
+        hidden={mode !== "text"}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
@@ -112,7 +135,7 @@ export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkA
           }
         }}
       />
-      <span className="search-status" role="status" data-empty={!!query.trim() && !searching && !hits.length}>
+      <span className="search-status" role="status" data-empty={asked && !searching && !hits.length}>
         {status}
       </span>
       <button type="button" className="icon-btn" aria-label="Resultado anterior" disabled={!hits.length} onClick={() => step(-1)}>
@@ -121,9 +144,27 @@ export function SearchBar({ open, focusKey, pages, docs, ocr, onResults, onMarkA
       <button type="button" className="icon-btn" aria-label="Siguiente resultado" disabled={!hits.length} onClick={() => step(1)}>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
-      <button type="button" className="pb-text search-mark" disabled={!hits.length} onClick={() => onMarkAll(hits)}>
+      <button
+        type="button"
+        className="pb-text search-mark"
+        aria-label="Resaltar todos"
+        title="Resaltar todos"
+        disabled={!hits.length}
+        onClick={() => onMarkAll(hits, "highlight")}
+      >
         <Highlighter size={16} aria-hidden="true" />
-        Resaltar todos
+        <span className="search-mark-label">Resaltar todos</span>
+      </button>
+      <button
+        type="button"
+        className="pb-text search-mark"
+        aria-label="Censurar todos"
+        title="Censurar todos"
+        disabled={!hits.length}
+        onClick={() => onMarkAll(hits, "redact")}
+      >
+        <EyeOff size={16} aria-hidden="true" />
+        <span className="search-mark-label">Censurar todos</span>
       </button>
       <button type="button" className="icon-btn" aria-label="Cerrar la búsqueda" onClick={onClose}>
         <X size={16} aria-hidden="true" />

@@ -32,21 +32,77 @@ import { EMPTY_SETTINGS, type Bookmark, type DocSettings } from "../pages/types"
 import { headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
 import { pageView } from "../pages/geometry";
 import { eraseText } from "../textedit/pdfPage";
+import { cleanPage, dropSignatureFields } from "../security/sanitize";
+import { encryptDocument } from "../security/encrypt";
+import type { Signer } from "../security/signature";
+import { cutLines, dropFields, dropUnreachable, redactPage, replaceWithPicture, touchesAny, type Raster } from "../security/redact";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
 import { displaySize } from "./pdf";
-import { STRIKE_AT, UNDERLINE_AT, arrowHead, coverBox, markLine, smoothPath } from "../annotations/geometry";
+import { STRIKE_AT, UNDERLINE_AT, arrowHead, bbox, coverBox, markLine, smoothPath } from "../annotations/geometry";
 import { stampFrame, stampLayout } from "../annotations/stamps";
 import { fontBytes } from "../annotations/fonts";
 import { baselines, wrapText } from "../annotations/text";
 
-export type BuildResult = { bytes: Uint8Array; fontFallback: boolean; flattenFailed: boolean };
+export type BuildResult = {
+  bytes: Uint8Array;
+  fontFallback: boolean;
+  flattenFailed: boolean;
+  /** What redaction did, when there was any. */
+  redacted?: { pages: number; glyphs: number; pictures: number; dropped: number };
+  /** Signatures the file had, left out because they no longer stand for it. */
+  signaturesDropped?: number;
+};
+
+/** A digital signature, the last thing done to the file. */
+export type SignRequest = {
+  signer: Signer;
+  reason?: string;
+  location?: string;
+  /** The page that shows the signature (in its lower right corner), or none for an invisible one. */
+  pageId?: string;
+  date?: Date;
+};
+
+/** The signer's name in one line: 10 pt, smaller for a long name (Liberation Sans Bold is about 0.6 em a letter). */
+const fitSize = (name: string, width: number) => Math.max(5, Math.min(10, width / (Math.max(1, name.length) * 0.6)));
+
+/** The box a visible signature takes, in page space, and what it says. */
+export const SIGNATURE_BOX = { w: 196, h: 62, margin: 28 };
+
+export function signatureLines(r: SignRequest, date: Date) {
+  const when = date.toLocaleString("es", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return [
+    "Firmado digitalmente por",
+    r.signer.name,
+    `Fecha: ${when}`,
+    ...(r.reason?.trim() ? [`Motivo: ${r.reason.trim()}`] : []),
+    ...(r.location?.trim() ? [`Lugar: ${r.location.trim()}`] : []),
+  ];
+}
+
+/** A page that had to become a picture for its redaction could not be drawn. */
+export class RedactionError extends Error {
+  constructor() {
+    super("a redacted page could not be drawn as a picture");
+    this.name = "RedactionError";
+  }
+}
+
+/** Annotations that carry words or pictures of their own: under a redaction they leave with it. */
+const COVERED_GOES = new Set<Ann["kind"]>(["text", "note", "stamp", "image"]);
 
 export type FormOptions = { fields: Fields; flatten: boolean; ocr?: Ocr };
 
 /** The document-wide parts: header and footer, watermark, bookmarks, properties. */
-export type DocOptions = { settings: DocSettings; date?: string };
+export type DocOptions = {
+  settings?: DocSettings;
+  date?: string;
+  /** Draws a page as a picture with the areas blacked out, for redactions over images (browser only). */
+  rasterize?: (docId: string, index: number, areas: Box[]) => Promise<Raster | null>;
+  sign?: SignRequest;
+};
 
 /** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
 export async function buildPdf(
@@ -56,7 +112,7 @@ export async function buildPdf(
   form: FormOptions = { fields: {}, flatten: false },
   docOptions: DocOptions = { settings: EMPTY_SETTINGS },
 ): Promise<BuildResult> {
-  const settings = docOptions.settings;
+  const settings = docOptions.settings ?? EMPTY_SETTINGS;
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
   const fonts = new Map<string, PDFFont>();
@@ -109,6 +165,12 @@ export async function buildPdf(
     copies.set(docId, copied);
   }
   const taken = new Map<string, number>();
+  const fieldsGone = new Set<string>();
+  const redacted = { pages: 0, glyphs: 0, pictures: 0, dropped: 0 };
+  let signaturesDropped = 0;
+  const sign = docOptions.sign;
+  const signDate = sign?.date ?? new Date();
+  let signWidget: { page: PDFPage; rect: [number, number, number, number] } | undefined;
   const pageRefs = new Map<string, PDFRef>();
   const first = pages[0] && docs[pages[0].docId];
   const fileName = first ? stripExt(first.name) : "";
@@ -125,11 +187,57 @@ export async function buildPdf(
     copy.setRotation(degrees((size.rotate + ref.rotation) % 360));
     out.addPage(copy);
 
-    const list = byPage.get(ref.id) ?? [];
+    let list = byPage.get(ref.id) ?? [];
+    signaturesDropped += dropSignatureFields(copy);
+    // Hidden data the file brought goes before anything of Pliego's is added to the page.
+    if (settings.cleanup) cleanPage(copy, size.rotate, settings.cleanup);
+    // Redaction first, on the page as it came: what is under the areas leaves the file.
+    const areas = list.flatMap((a) => (a.kind === "redact" ? (a.rects ?? [{ x: a.x, y: a.y, w: a.w, h: a.h }]) : []));
+    let pictureText: TextLine[] = [];
+    if (areas.length) {
+      const r = redactPage(copy, size.rotate, areas);
+      r.fields.forEach((f) => fieldsGone.add(f));
+      redacted.pages++;
+      redacted.glyphs += r.glyphs;
+      if (r.raster) {
+        const pic = await docOptions.rasterize?.(ref.docId, ref.index, areas).catch(() => null);
+        if (!pic) throw new RedactionError();
+        const s0 = displaySize(size, 0);
+        await replaceWithPicture(out, copy, spaceMatrix(copy, size.rotate), pic, s0.width, s0.height);
+        // The picture shows the page as it came: text replaced by an edit is not laid back in.
+        const edited = list.flatMap((a) => (a.kind === "text" && a.replace ? a.replace.lines.map(coverBox) : []));
+        pictureText = edited.length ? cutLines(pic.lines, edited) : pic.lines;
+        redacted.pictures++;
+      }
+      const before = list.length;
+      list = list.filter((a) => !(COVERED_GOES.has(a.kind) && touchesAny(bbox(a), areas)));
+      redacted.dropped += before - list.length;
+    }
     // Text read by OCR goes in invisible, under the scan, so the PDF can be searched and copied.
     // Lines replaced by an edit are left out: the new text is there instead.
     const replaced = new Set(list.flatMap((a) => (a.kind === "text" && a.replace ? a.replace.lines.map((l) => l.id) : [])));
-    const hidden = (form.ocr?.[`${ref.docId}:${ref.index}`] ?? []).filter((l) => !replaced.has(l.id));
+    let hidden = [...(form.ocr?.[`${ref.docId}:${ref.index}`] ?? []), ...pictureText].filter((l) => !replaced.has(l.id));
+    if (areas.length) hidden = cutLines(hidden, areas);
+    if (sign?.pageId === ref.id) {
+      // The signature's box, in the lower right corner of what is seen of the page.
+      const page0 = displaySize(size, 0);
+      const area = ref.crop ?? { x: 0, y: 0, w: page0.width, h: page0.height };
+      const { w, h, margin } = SIGNATURE_BOX;
+      const box = { x: area.x + area.w - w - margin, y: area.y + area.h - h - margin, w, h };
+      const lines = signatureLines(sign, signDate);
+      const ink = "#1d2a4d";
+      list = [
+        ...list,
+        { id: "sig-frame", pageId: ref.id, kind: "rect", ...box, color: ink, width: 0.75, fill: false },
+        { id: "sig-head", pageId: ref.id, kind: "text", x: box.x + 7, y: box.y + 6, w: w - 14, text: lines[0], font: "sans", size: 7, bold: false, italic: false, color: ink },
+        { id: "sig-name", pageId: ref.id, kind: "text", x: box.x + 7, y: box.y + 15, w: null, text: lines[1], font: "sans", size: fitSize(lines[1], w - 14), bold: true, italic: false, color: ink },
+        { id: "sig-text", pageId: ref.id, kind: "text", x: box.x + 7, y: box.y + 30, w: w - 14, text: lines.slice(2).join("\n"), font: "sans", size: 7, bold: false, italic: false, color: ink, leading: 1.2 },
+      ];
+      const m = spaceMatrix(copy, size.rotate);
+      const a = apply(m, box.x, page0.height - box.y);
+      const b = apply(m, box.x + w, page0.height - box.y - h);
+      signWidget = { page: copy, rect: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] };
+    }
     if (list.length || hidden.length) {
       const covers = takeOutReplaced(copy, list, size.rotate);
       await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage, getOcrFont }, covers, hidden);
@@ -146,10 +254,11 @@ export async function buildPdf(
 
   writeOutline(out, settings.bookmarks, pageRefs);
 
+  dropFields(out, fieldsGone);
   if (!form.flatten || flattenFailed) rebuildForm(out, [...sources.values()].filter(hasForm));
 
   const meta = settings.meta;
-  const title = meta.title.trim() || fileName;
+  const title = meta.title.trim() || (settings.cleanup?.meta ? "" : fileName);
   if (title) out.setTitle(title, { showInWindowTitleBar: !!meta.title.trim() });
   if (meta.author.trim()) out.setAuthor(meta.author.trim());
   if (meta.subject.trim()) out.setSubject(meta.subject.trim());
@@ -157,7 +266,28 @@ export async function buildPdf(
   if (keywords.length) out.setKeywords(keywords);
   out.setProducer("Pliego");
   out.setCreator("Pliego");
-  return { bytes: await out.save(), fontFallback, flattenFailed };
+  if (settings.cleanup?.meta) {
+    const info = out.context.lookup(out.context.trailerInfo.Info);
+    if (info instanceof PDFDict) for (const k of ["CreationDate", "ModDate", "Creator"]) info.delete(PDFName.of(k));
+  }
+  // Fonts and images are written when flushed. Then whatever nothing points to any more (the old
+  // content of edited or redacted pages) is dropped, so it is not in the file.
+  // Signing needs node-forge: loaded only when a file is signed.
+  const sig = sign ? await import("../security/signature") : null;
+  if (sign && sig) sig.addSignatureField(out, { signer: sign.signer, reason: sign.reason, location: sign.location, widget: signWidget, date: signDate });
+  await out.flush();
+  dropUnreachable(out);
+  const result = {
+    fontFallback,
+    flattenFailed,
+    ...(redacted.pages ? { redacted } : {}),
+    ...(signaturesDropped ? { signaturesDropped } : {}),
+  };
+  if (settings.security) await encryptDocument(out, settings.security);
+  // Encrypted or signed, every object stands on its own (the signature's place is found by its bytes).
+  const plain = !settings.security && !sign;
+  const bytes = await out.save(plain ? {} : { useObjectStreams: false, updateFieldAppearances: false });
+  return { ...result, bytes: sign && sig ? sig.fillSignature(bytes, sign.signer, signDate) : bytes };
 }
 
 type Cover = Box & { color: string };
@@ -237,7 +367,12 @@ async function drawAnnotations(
   for (const c of covers) page.drawRectangle({ x: c.x, y: Y(c.y + c.h), width: c.w, height: c.h, color: hex(c.color) });
 
   // Highlights first, under everything else, as on screen.
-  const ordered = [...anns.filter((a) => a.kind === "highlight"), ...anns.filter((a) => a.kind !== "highlight")];
+  // Redaction boxes last, over everything.
+  const ordered = [
+    ...anns.filter((a) => a.kind === "highlight"),
+    ...anns.filter((a) => a.kind !== "highlight" && a.kind !== "redact"),
+    ...anns.filter((a) => a.kind === "redact"),
+  ];
 
   for (const a of ordered) {
     switch (a.kind) {
@@ -294,6 +429,9 @@ async function drawAnnotations(
         page.drawImage(img, { x: a.x, y: Y(a.y + a.h), width: a.w, height: a.h });
         break;
       }
+      case "redact":
+        for (const r of a.rects ?? [a]) page.drawRectangle({ x: r.x, y: Y(r.y + r.h), width: r.w, height: r.h, color: hex(a.color) });
+        break;
       case "underline":
       case "strike":
         for (const r of a.rects ?? [a]) {

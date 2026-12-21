@@ -55,7 +55,12 @@ export type Hit = { pageId: string; rects: Box[]; text: string; dir: [number, nu
 
 /** The places found on one page, as boxes to show and mark. */
 export function pageHits(pageId: string, glyphs: Glyph[], page: PageText, query: string): Hit[] {
-  return findInPage(page, query).map(([i, j]) => {
+  return rangeHits(pageId, glyphs, findInPage(page, query));
+}
+
+/** Ranges of a page's characters as hits. */
+export function rangeHits(pageId: string, glyphs: Glyph[], ranges: Array<[number, number]>): Hit[] {
+  return ranges.map(([i, j]) => {
     const g = glyphs[i];
     return { pageId, rects: rangeRects(glyphs, i, j), text: rangeText(glyphs, i, j), dir: [g.ux, g.uy] as [number, number] };
   });

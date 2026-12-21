@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Highlighter, MessageSquareText, Strikethrough, Trash2, Underline, X } from "lucide-react";
+import { SquareX, Highlighter, MessageSquareText, Strikethrough, Trash2, Underline, X } from "lucide-react";
 import type { Ann, MarkerAnn, NoteAnn } from "../annotations/types";
 import { isMark } from "../annotations/types";
 import type { PageRef } from "../store";
@@ -12,6 +12,7 @@ const KIND = {
   highlight: { label: "Resaltado", Icon: Highlighter },
   underline: { label: "Subrayado", Icon: Underline },
   strike: { label: "Tachado", Icon: Strikethrough },
+  redact: { label: "Censurado", Icon: SquareX },
 } as const;
 
 const when = new Intl.DateTimeFormat("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

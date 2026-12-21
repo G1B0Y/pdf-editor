@@ -3,7 +3,8 @@ import type { PDFDocument } from "pdf-lib";
 import { FilePlus2, Undo2 } from "lucide-react";
 import { initialState, isDirty, reducer, uid, type SourceDoc } from "./store";
 import { PdfOpenError, openPdf } from "./lib/pdf";
-import { buildPdf, downloadBytes, stripExt } from "./lib/export";
+import { buildPdf, downloadBytes, RedactionError, stripExt, type SignRequest } from "./lib/export";
+import { rasterizeRedacted } from "./security/raster";
 import { loadWritable } from "./lib/decrypt";
 import { modKey } from "./lib/presence";
 import { pagesLabel } from "./lib/format";
@@ -12,7 +13,7 @@ import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
 import { Desk, type DeskHandle } from "./components/Desk";
 import { CloseDialog, PasswordDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
-import { DEFAULT_PROPS, NOTE_SIZE, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type MarkKind, type Tool, type ToolProps, type TextSel } from "./annotations/types";
+import { DEFAULT_PROPS, NOTE_SIZE, REDACT_COLOR, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type MarkKind, type Tool, type ToolProps, type TextSel } from "./annotations/types";
 import type { LayerControl, SearchMark } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
 import { PropsBar, type TextActions } from "./annotations/PropsBar";
@@ -30,13 +31,20 @@ import { CropDialog, HeaderDialog, PropertiesDialog, SplitDialog, WatermarkDialo
 import { partName, type Part } from "./pages/split";
 import type { MenuItem } from "./components/Menu";
 import { zipSync } from "fflate";
-import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, PanelTop, Scissors } from "lucide-react";
+import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck } from "lucide-react";
+import { SecurityDialog } from "./security/SecurityDialog";
+import { HiddenDataDialog } from "./security/HiddenDataDialog";
+import { addFindings, hasSignatures, inspectPage, NO_FINDINGS, type Findings } from "./security/sanitize";
+import { SignDialog, type SignForm } from "./security/SignDialog";
+import { SignaturesDialog } from "./security/SignaturesDialog";
+import type { SignatureCheck, Signer } from "./security/signature";
 import { SignatureDialog, type SavedSignature } from "./annotations/SignatureDialog";
 import { FormBar } from "./forms/FormBar";
 import { FormValues } from "./forms/context";
 import { formInfo, type FieldValue } from "./forms/fields";
 import type { FormControl } from "./components/Desk";
 import type { Box } from "./annotations/types";
+import { EMPTY_META } from "./pages/types";
 import { hasNoText, recognizePage } from "./ocr/ocr";
 import type { Ocr } from "./store";
 import { onLaunchFiles, usePwa } from "./lib/pwa";
@@ -94,6 +102,7 @@ const DRAW_TOOLS: Partial<Record<Tool, AnnKind>> = {
   arrow: "arrow",
   underline: "underline",
   strike: "strike",
+  redact: "redact",
   note: "note",
   stamp: "stamp",
 };
@@ -102,6 +111,13 @@ const stampMeasure = (t: string, size: number) => screenMeasure({ font: "sans", 
 
 const PX_PER_PT = 96 / 72;
 const ZOOM_STEPS = [0.25, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4];
+
+/** What a failed download says: why, when it is known, and that nothing was lost. */
+function failMessage(err: unknown, what: string) {
+  if (err instanceof RedactionError)
+    return "No se pudo borrar lo censurado de una página, así que no se descargó nada. Vuelve a intentarlo; tus cambios siguen aquí.";
+  return `${what} Vuelve a intentarlo; tus cambios siguen aquí.`;
+}
 
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -150,7 +166,14 @@ export default function App() {
     });
   }, []);
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | null>(null);
+  /** The certificate used to sign in this session, kept in memory only. */
+  const signerRef = useRef<Signer | null>(null);
+  /** The signatures each open file came with, checked once when it opened. */
+  const [sigChecks, setSigChecks] = useState<Record<string, SignatureCheck[]>>({});
+  const sigChecked = useRef(new Set<string>());
+  /** What the document hides, read when the Datos ocultos dialog opens. */
+  const [findings, setFindings] = useState<Findings | null>(null);
   const [splitBusy, setSplitBusy] = useState<string | null>(null);
   /** The note whose text is written next in the comments panel. */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
@@ -309,20 +332,28 @@ export default function App() {
 
   /* ---------- Saving ---------- */
 
+  /** Pages whose censored parts cannot be cut out of the content are redrawn as a picture. */
+  const rasterize = useCallback(
+    (docId: string, index: number, areas: Box[]) => rasterizeRedacted(docs[docId], index, areas),
+    [docs],
+  );
+
   const save = useCallback(
-    async (which: "all" | "selection") => {
+    async (which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }): Promise<boolean> => {
       const set = new Set(selected);
       const list = which === "all" ? pages : pages.filter((p) => set.has(p.id));
-      if (!list.length || savingRef.current) return;
+      if (!list.length || savingRef.current) return false;
       savingRef.current = true;
       setSaving(true);
       try {
         const ids = new Set(list.map((p) => p.id));
-        const { bytes, fontFallback, flattenFailed } = await buildPdf(list, docs, state.anns.filter((a) => ids.has(a.pageId)), {
-          fields: state.fields,
-          flatten: flattenForm,
-          ocr: state.ocr,
-        }, { settings: state.doc });
+        const { bytes, fontFallback, flattenFailed, redacted } = await buildPdf(
+          list,
+          docs,
+          state.anns.filter((a) => ids.has(a.pageId)),
+          { fields: state.fields, flatten: flattenForm, ocr: state.ocr },
+          { settings: state.doc, rasterize, sign: sign?.request },
+        );
         if (flattenFailed) {
           notify({
             tone: "error",
@@ -339,20 +370,45 @@ export default function App() {
         const real = list.filter((p) => !docs[p.docId].blank);
         const sources = new Set(real.map((p) => p.docId)).size;
         const base = stripExt(docs[(real[0] ?? list[0]).docId].name);
-        const name =
-          which === "selection" ? `${base} (extracto).pdf` : sources > 1 ? `${base} (unido).pdf` : `${base} (editado).pdf`;
+        const name = sign
+          ? `${base} (firmado).pdf`
+          : which === "selection"
+            ? `${base} (extracto).pdf`
+            : sources > 1
+              ? `${base} (unido).pdf`
+              : `${base} (editado).pdf`;
         downloadBytes(bytes, name);
         if (which === "all") dispatch({ type: "saved" });
-        if (!fontFallback && !flattenFailed) notify({ message: `PDF descargado: ${name}` });
+        if (sign) {
+          const p12 = sign.p12;
+          notify({
+            message: `PDF firmado y descargado: ${name}`,
+            ...(p12
+              ? {
+                  action: {
+                    label: "Guardar el certificado",
+                    run: () => downloadBytes(p12, `${stripExt(sign.request.signer.name) || "certificado"}.p12`, "application/x-pkcs12"),
+                  },
+                }
+              : {}),
+          });
+        } else if (!fontFallback && !flattenFailed) {
+          const gone = redacted
+            ? `. Lo censurado se borró del archivo en ${redacted.pages === 1 ? "1 página" : `${redacted.pages} páginas`}.`
+            : "";
+          notify({ message: `PDF descargado: ${name}${gone}` });
+        }
       } catch (err) {
         console.error(err);
-        notify({ tone: "error", message: "No se pudo preparar el PDF. Vuelve a intentarlo; tus cambios siguen aquí." });
+        notify({ tone: "error", message: failMessage(err, sign ? "No se pudo firmar el PDF." : "No se pudo preparar el PDF.") });
+        return false;
       } finally {
         savingRef.current = false;
         setSaving(false);
       }
+      return true;
     },
-    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm],
+    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm, rasterize],
   );
 
   /* ---------- Page actions ---------- */
@@ -714,7 +770,7 @@ export default function App() {
         ...union(sel.rects),
         rects: sel.rects,
         text: sel.text,
-        color: kind === "highlight" ? toolProps.marker : toolProps.color,
+        color: kind === "highlight" ? toolProps.marker : kind === "redact" ? REDACT_COLOR : toolProps.color,
         ...(sel.dir[0] !== 1 || sel.dir[1] !== 0 ? { dir: sel.dir } : {}),
       } as Ann;
       return ann;
@@ -956,10 +1012,18 @@ export default function App() {
   }, []);
 
   const markAll = useCallback(
-    (list: Hit[]) => {
+    (list: Hit[], how: "highlight" | "redact") => {
       if (!list.length) return;
-      dispatch({ type: "addAnns", anns: list.map((h) => markText({ pageId: h.pageId, rects: h.rects, text: h.text, dir: h.dir }, "highlight")) });
-      notify({ message: list.length === 1 ? "Se resaltó 1 resultado." : `Se resaltaron ${list.length} resultados.` });
+      dispatch({ type: "addAnns", anns: list.map((h) => markText({ pageId: h.pageId, rects: h.rects, text: h.text, dir: h.dir }, how)) });
+      const n = list.length === 1 ? "1 resultado" : `${list.length} resultados`;
+      notify({
+        message:
+          how === "redact"
+            ? `Se censuraron ${n}. Al descargar, lo que hay debajo se borra del archivo.`
+            : list.length === 1
+              ? "Se resaltó 1 resultado."
+              : `Se resaltaron ${list.length} resultados.`,
+      });
     },
     [markText, notify],
   );
@@ -1049,7 +1113,7 @@ export default function App() {
             docs,
             state.anns.filter((a) => ids.has(a.pageId)),
             { fields: state.fields, flatten: flattenForm, ocr: state.ocr },
-            { settings: { ...state.doc, meta: { ...state.doc.meta, title: part.title ?? state.doc.meta.title } } },
+            { settings: { ...state.doc, meta: { ...state.doc.meta, title: part.title ?? state.doc.meta.title } }, rasterize },
           );
           files[partName(base, part, i, parts.length)] = bytes;
         }
@@ -1059,12 +1123,100 @@ export default function App() {
         notify({ message: `Se descargaron ${parts.length} PDF en «${base} (dividido).zip».` });
       } catch (err) {
         console.error(err);
-        notify({ tone: "error", message: "No se pudo dividir el documento. Vuelve a intentarlo; tus cambios siguen aquí." });
+        notify({ tone: "error", message: failMessage(err, "No se pudo dividir el documento.") });
       } finally {
         setSplitBusy(null);
       }
     },
-    [docName, pages, docs, state.anns, state.fields, state.ocr, state.doc, flattenForm, notify],
+    [docName, pages, docs, state.anns, state.fields, state.ocr, state.doc, flattenForm, notify, rasterize],
+  );
+
+  const inspectHidden = useCallback(async () => {
+    setFindings(null);
+    setDialog("hidden");
+    let total = NO_FINDINGS;
+    try {
+      for (const p of pages) {
+        const doc = docs[p.docId];
+        if (doc.blank) continue;
+        total = addFindings(total, inspectPage((await doc.lib).getPage(p.index), doc.sizes[p.index].rotate));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+    setFindings(total);
+  }, [pages, docs]);
+
+  // Files that come signed: their signatures are checked as they were, before any change.
+  useEffect(() => {
+    const fresh = Object.values(docs).filter((d) => !sigChecked.current.has(d.id));
+    if (!fresh.length) return;
+    for (const d of fresh) sigChecked.current.add(d.id);
+    const signed = fresh.filter((d) => !d.blank && hasSignatures(d.bytes));
+    if (!signed.length) return;
+    void (async () => {
+      const { checkSignatures } = await import("./security/signature");
+      const found: Record<string, SignatureCheck[]> = {};
+      for (const d of signed) {
+        const list = await checkSignatures(d.bytes).catch(() => []);
+        if (list.length) found[d.id] = list;
+      }
+      const all = Object.values(found).flat();
+      if (!all.length) return;
+      setSigChecks((prev) => ({ ...prev, ...found }));
+      const ok = all.every((c) => c.status === "valid");
+      notify({
+        tone: ok ? "info" : "error",
+        message:
+          all.length === 1
+            ? ok
+              ? "Este PDF tiene una firma digital válida."
+              : "Este PDF tiene una firma digital que no se pudo validar."
+            : ok
+              ? `Este PDF tiene ${all.length} firmas digitales válidas.`
+              : `Este PDF tiene ${all.length} firmas digitales, y no todas son válidas.`,
+        action: { label: "Ver firmas", run: () => setDialog("signatures") },
+      });
+    })();
+  }, [docs, notify]);
+
+  const signatures = useMemo(
+    () => Object.entries(sigChecks).flatMap(([id, list]) => (docs[id] && pages.some((p) => p.docId === id) ? list.map((c) => ({ ...c, file: docs[id].name })) : [])),
+    [sigChecks, docs, pages],
+  );
+
+  const signDoc = useCallback(
+    async (f: SignForm): Promise<string | null> => {
+      const sig = await import("./security/signature");
+      let signer: Signer;
+      let p12: Uint8Array | undefined;
+      try {
+        if (f.mode === "session" && signerRef.current) signer = signerRef.current;
+        else if (f.mode === "file") signer = sig.openP12(new Uint8Array(await f.file.arrayBuffer()), f.password);
+        else if (f.mode === "new") {
+          signer = await sig.makeSigner({ name: f.name, email: f.email, org: f.org });
+          p12 = sig.signerToP12(signer, f.password);
+        } else return "Elige un certificado.";
+      } catch (err) {
+        if (err instanceof sig.CertificateError) {
+          return {
+            password: "La contraseña del certificado no es correcta. Escríbela de nuevo.",
+            nokey: "Ese archivo no trae la clave privada. Hace falta el .p12 o .pfx que incluye la clave, no solo el certificado.",
+            unsupported: "Ese certificado usa un tipo de clave que Pliego todavía no puede usar para firmar. Usa uno con clave RSA.",
+            file: "Ese archivo no es un certificado .p12 o .pfx válido. Elige otro.",
+          }[err.reason];
+        }
+        console.error(err);
+        return "No se pudo abrir el certificado. Vuelve a intentarlo.";
+      }
+      const pageId = f.visible ? (curPage?.id ?? pages[0]?.id) : undefined;
+      const done = await save("all", { request: { signer, reason: f.reason, location: f.location, pageId }, p12 });
+      if (!done) return "No se pudo firmar el PDF. Vuelve a intentarlo; tus cambios siguen aquí.";
+      signerRef.current = signer;
+      setDialog(null);
+      return null;
+    },
+    [save, curPage, pages],
   );
 
   const targets = selected.length ? selected.length : 1;
@@ -1090,6 +1242,23 @@ export default function App() {
     },
     { label: "Dividir en varios PDF…", icon: <Scissors size={16} aria-hidden="true" />, run: () => setDialog("split"), disabled: pages.length < 2 },
     { label: "Propiedades del documento…", icon: <Info size={16} aria-hidden="true" />, run: () => setDialog("props") },
+    {
+      label: state.doc.security ? "Cambiar la contraseña…" : "Proteger con contraseña…",
+      icon: <LockKeyhole size={16} aria-hidden="true" />,
+      run: () => setDialog("security"),
+      separatorBefore: true,
+    },
+    { label: "Quitar datos ocultos…", icon: <ScanEye size={16} aria-hidden="true" />, run: inspectHidden },
+    { label: "Firmar digitalmente…", icon: <FileSignature size={16} aria-hidden="true" />, run: () => setDialog("sign") },
+    ...(signatures.length
+      ? [
+          {
+            label: signatures.length === 1 ? "Ver la firma del documento…" : `Ver las ${signatures.length} firmas del documento…`,
+            icon: <ShieldCheck size={16} aria-hidden="true" />,
+            run: () => setDialog("signatures"),
+          },
+        ]
+      : []),
   ];
 
   const decor = useMemo(
@@ -1216,6 +1385,7 @@ export default function App() {
     <div className="app" data-view={view}>
       <TopBar
         name={docName}
+        locked={!!state.doc.security}
         pageCount={pages.length}
         dirty={dirty}
         view={view}
@@ -1493,6 +1663,46 @@ export default function App() {
           setDialog(null);
           dispatch({ type: "setDoc", patch: { meta } });
           notify({ message: "Propiedades guardadas. Se escriben en el PDF al descargarlo." });
+        }}
+      />
+      <SignDialog
+        open={dialog === "sign"}
+        sessionName={signerRef.current?.name ?? null}
+        pageLabel={String(curIndex + 1)}
+        onClose={() => setDialog(null)}
+        onSign={signDoc}
+      />
+      <SignaturesDialog open={dialog === "signatures"} list={signatures} onClose={() => setDialog(null)} onSign={() => setDialog("sign")} />
+      <HiddenDataDialog
+        open={dialog === "hidden"}
+        findings={findings}
+        meta={state.doc.meta}
+        value={state.doc.cleanup}
+        onClose={() => setDialog(null)}
+        onApply={(cleanup) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { cleanup, ...(cleanup?.meta ? { meta: EMPTY_META } : {}) } });
+          notify({
+            message: cleanup
+              ? "Listo: los datos ocultos elegidos se quitan al descargar."
+              : "No se quitará nada: los datos ocultos se quedan en el PDF descargado.",
+          });
+        }}
+      />
+      <SecurityDialog
+        open={dialog === "security"}
+        value={state.doc.security}
+        onClose={() => setDialog(null)}
+        onApply={(security) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { security } });
+          notify({
+            message: !security
+              ? "Se quitó la protección: el PDF se descarga sin contraseña."
+              : security.userPassword
+                ? "Listo: el PDF pedirá la contraseña al abrirlo."
+                : "Listo: el PDF se descarga con los límites elegidos.",
+          });
         }}
       />
       {input}

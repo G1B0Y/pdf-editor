@@ -1,6 +1,7 @@
 import {
   ArrowUpRight,
   Circle,
+  EyeOff,
   Highlighter,
   ImagePlus,
   MessageSquareText,
@@ -22,6 +23,7 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }
   { tool: "highlight", label: "Resaltar", key: "H", Icon: Highlighter },
   { tool: "underline", label: "Subrayar", key: "S", Icon: Underline },
   { tool: "strike", label: "Tachar", key: "X", Icon: Strikethrough },
+  { tool: "redact", label: "Censurar", key: "B", Icon: EyeOff },
   { tool: "text", label: "Texto", key: "T", Icon: Type },
   { tool: "note", label: "Nota", key: "N", Icon: MessageSquareText },
   { tool: "ink", label: "Dibujar", key: "D", Icon: PenLine },
@@ -34,7 +36,7 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }
 ];
 
 /** Groups: pointer, the page's own text, marks on the text, writing, shapes, things you bring in. */
-const GROUP_ENDS = new Set<Tool>(["select", "edittext", "strike", "ink", "arrow"]);
+const GROUP_ENDS = new Set<Tool>(["select", "edittext", "redact", "ink", "arrow"]);
 
 export function ToolPalette({ tool, onTool }: { tool: Tool; onTool: (t: Tool) => void }) {
   return (
