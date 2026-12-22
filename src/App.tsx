@@ -13,10 +13,10 @@ import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
 import { Desk, type DeskHandle } from "./components/Desk";
 import { CloseDialog, PasswordDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
-import { DEFAULT_PROPS, NOTE_SIZE, REDACT_COLOR, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type MarkKind, type Tool, type ToolProps, type TextSel } from "./annotations/types";
+import { DEFAULT_PROPS, NOTE_SIZE, REDACT_COLOR, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type LinkAnn, type MarkKind, type Tool, type ToolProps, type TextSel } from "./annotations/types";
 import type { LayerControl, SearchMark } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
-import { PropsBar, type TextActions } from "./annotations/PropsBar";
+import { PropsBar, type LinkActions, type TextActions } from "./annotations/PropsBar";
 import { SearchBar } from "./search/SearchBar";
 import type { Hit } from "./search/search";
 import { CommentsPanel, commentItems } from "./components/CommentsPanel";
@@ -56,6 +56,12 @@ import { LEVELS, type OptimizeLevel } from "./convert/optimize";
 import { DATA_FORMATS, DataError, applyData, clearedValues, dataBytes, formEntries, readData, writeData, type DataFormat } from "./forms/data";
 import { nudge, type DesignControl } from "./forms/DesignLayer";
 import { pageGlyphs } from "./annotations/highlightText";
+import { LinkDialog } from "./links/LinkDialog";
+import { linksOf } from "./links/pageLinks";
+import { imagesOf, saveImage } from "./imageedit/picture";
+import { indexPage } from "./search/search";
+import { convertPdf } from "./convert/convert";
+import { safeUrl } from "./links/links";
 import type { FormControl } from "./components/Desk";
 import type { Box } from "./annotations/types";
 import { EMPTY_META } from "./pages/types";
@@ -119,6 +125,7 @@ const DRAW_TOOLS: Partial<Record<Tool, AnnKind>> = {
   redact: "redact",
   note: "note",
   stamp: "stamp",
+  link: "link",
 };
 
 const stampMeasure = (t: string, size: number) => screenMeasure({ font: "sans", size, bold: true, italic: false })(t);
@@ -590,6 +597,141 @@ export default function App() {
     },
     [targetPage, notify],
   );
+
+  /** The picture a file chosen next goes in place of. */
+  const replacing = useRef<string | null>(null);
+
+  const replaceImage = useCallback(
+    async (id: string, file: File) => {
+      const a = state.anns.find((x) => x.id === id);
+      if (!a || a.kind !== "image") return;
+      try {
+        const img = await readImage(file);
+        // The new picture fits in the old one's box, centred, keeping its own proportions.
+        const k = Math.min(a.w / img.w, a.h / img.h);
+        const w = img.w * k;
+        const h = img.h * k;
+        const next: Ann = { ...a, x: a.x + (a.w - w) / 2, y: a.y + (a.h - h) / 2, w, h, src: img.src, mime: img.mime };
+        if (a.origin) next.origin = { ...a.origin, replaced: true };
+        dispatch({ type: "updateAnn", ann: next });
+        notify({ message: "Imagen reemplazada." });
+      } catch {
+        notify({ tone: "error", message: `No se pudo leer «${file.name}». Prueba con una imagen PNG o JPG.` });
+      }
+    },
+    [state.anns, notify],
+  );
+
+  const saveSelectedImage = useCallback(async () => {
+    const a = selectedAnn;
+    if (!a || a.kind !== "image") return;
+    const base = stripExt(docName) || "documento";
+    try {
+      const ref = pages.find((p) => p.id === a.pageId);
+      if (a.origin && !a.origin.replaced && ref) {
+        const doc = docs[ref.docId];
+        const img = (await imagesOf(doc, ref.index)).find((x) => x.n === a.origin!.n);
+        if (img) {
+          const out = await saveImage(doc, ref.index, img);
+          downloadBytes(out.bytes, `${base} (imagen ${img.n + 1}).${out.ext}`, out.mime);
+          return;
+        }
+      }
+      const bytes = new Uint8Array(await (await fetch(a.src)).arrayBuffer());
+      downloadBytes(bytes, `${base} (imagen).${a.mime === "image/jpeg" ? "jpg" : "png"}`, a.mime);
+    } catch (err) {
+      console.error(err);
+      notify({ tone: "error", message: "No se pudo guardar la imagen. Vuelve a intentarlo." });
+    }
+  }, [selectedAnn, docName, pages, docs, notify]);
+
+  const imageActions = useMemo(
+    () =>
+      selectedAnn?.kind === "image"
+        ? {
+            replace: () => {
+              replacing.current = selectedAnn.id;
+              imageInput.current?.click();
+            },
+            save: () => void saveSelectedImage(),
+            restore: selectedAnn.origin ? () => dispatch({ type: "restoreImage", id: selectedAnn.id }) : undefined,
+          }
+        : undefined,
+    [selectedAnn, saveSelectedImage],
+  );
+
+  // ---------- Links ----------
+  const [linkDraft, setLinkDraft] = useState<{ ann: LinkAnn; isNew: boolean } | null>(null);
+  const [linkDetecting, setLinkDetecting] = useState(false);
+  const pageIdFor = useCallback(
+    (docId: string, index: number) => pages.find((p) => p.docId === docId && p.index === index)?.id ?? null,
+    [pages],
+  );
+  const pageLabel = useCallback(
+    (id: string) => {
+      const i = pages.findIndex((p) => p.id === id);
+      return i < 0 ? null : `página ${i + 1}`;
+    },
+    [pages],
+  );
+  const goToPage = useCallback((id: string) => desk.current?.scrollTo(id), []);
+  const saveLink = useCallback((ann: LinkAnn) => {
+    setLinkDraft((d) => {
+      if (d) dispatch(d.isNew ? { type: "addAnn", ann } : { type: "updateAnn", ann });
+      return null;
+    });
+  }, []);
+
+  /** Turns every web address and e-mail written on the pages without a link into one. */
+  const detectLinks = useCallback(async () => {
+    if (linkDetecting) return;
+    setLinkDetecting(true);
+    try {
+      const { findLinks } = await import("./links/detect");
+      const made: LinkAnn[] = [];
+      const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      for (const p of pages) {
+        const doc = docs[p.docId];
+        const glyphs = await pageGlyphs(doc.id, doc.proxy, p.index).catch(() => []);
+        if (!glyphs.length) continue;
+        const have: Box[] = [
+          ...(await linksOf(doc, p.index)).map((l) => l.box),
+          ...state.anns.filter((a): a is LinkAnn => a.kind === "link" && a.pageId === p.id && !a.origin?.removed),
+        ];
+        for (const f of findLinks(indexPage(glyphs), glyphs)) {
+          if (f.rects.some((r) => have.some((h) => overlaps(r, h)))) continue;
+          for (const r of f.rects) made.push({ id: uid("a"), pageId: p.id, kind: "link", x: r.x, y: r.y, w: r.w, h: r.h, url: f.url });
+        }
+      }
+      if (!made.length) {
+        notify({ message: "No hay direcciones web ni correos sin enlace en el documento." });
+        return;
+      }
+      dispatch({ type: "addAnns", anns: made });
+      const n = new Set(made.map((m) => `${m.pageId}|${m.url}`)).size;
+      notify({ message: n === 1 ? "Se enlazó 1 dirección." : `Se enlazaron ${n} direcciones.` });
+    } catch (err) {
+      console.error(err);
+      notify({ tone: "error", message: "No se pudieron buscar las direcciones. Vuelve a intentarlo." });
+    } finally {
+      setLinkDetecting(false);
+    }
+  }, [linkDetecting, pages, docs, state.anns, notify]);
+
+  const linkActions = useMemo<LinkActions>(() => {
+    const a = selectedAnn?.kind === "link" ? selectedAnn : null;
+    if (!a) return { detect: () => void detectLinks(), detecting: linkDetecting };
+    const label = a.page ? pageLabel(a.page) : null;
+    const where = a.url ? `Lleva a ${a.url.replace(/^mailto:/, "")}` : label ? `Lleva a la ${label}` : undefined;
+    return {
+      detect: () => void detectLinks(),
+      detecting: linkDetecting,
+      where,
+      edit: () => setLinkDraft({ ann: a, isNew: false }),
+      open: a.url && safeUrl(a.url) ? () => window.open(a.url, "_blank", "noopener,noreferrer") : a.page && label ? () => goToPage(a.page!) : undefined,
+      restore: a.origin && !a.origin.removed ? () => dispatch({ type: "restoreImage", id: a.id }) : undefined,
+    };
+  }, [selectedAnn, detectLinks, linkDetecting, pageLabel, goToPage]);
 
   const placeSignature = useCallback(
     (sig: SavedSignature) => {
@@ -1123,6 +1265,8 @@ export default function App() {
     const copy = { ...translate(selectedAnn, 12, 12), id: uid("a") } as Ann;
     // A copy of a replacement is plain text: the original text is taken out only once.
     if (copy.kind === "text") delete copy.replace;
+    // A copy of a picture of the page is a picture of Pliego's: the original stays where it is.
+    if (copy.kind === "image" || copy.kind === "link") delete copy.origin;
     dispatch({ type: "addAnn", ann: copy });
   }, [selectedAnn]);
 
@@ -1138,8 +1282,12 @@ export default function App() {
       onTextSel: setTextSel,
       onOpenNote: openNote,
       author,
+      onEditLink: (ann, isNew) => setLinkDraft({ ann, isNew }),
+      onGoToPage: goToPage,
+      pageIdFor,
+      pageLabel,
     }),
-    [tool, toolProps, state.annSel, localFonts, textSel, openNote, author],
+    [tool, toolProps, state.annSel, localFonts, textSel, openNote, author, goToPage, pageIdFor, pageLabel],
   );
 
   const targetIds = useCallback(() => (selected.length ? selected : current ? [current] : []), [selected, current]);
@@ -1477,7 +1625,6 @@ export default function App() {
           { fields: { ...state.fields, ...formModel.computed }, flatten: true, ocr: state.ocr },
           { settings: { ...state.doc, security: null, optimize: null }, rasterize },
         );
-        const { convertPdf } = await import("./convert/convert");
         const out = await convertPdf(bytes, req.target, {
           base,
           title: state.doc.meta.title || base,
@@ -1751,7 +1898,9 @@ export default function App() {
       hidden
       onChange={(e) => {
         const f = e.target.files?.[0];
-        if (f) placeImage(f);
+        const into = replacing.current;
+        replacing.current = null;
+        if (f) void (into ? replaceImage(into, f) : placeImage(f));
         e.target.value = "";
       }}
     />
@@ -1926,6 +2075,8 @@ export default function App() {
               onRequestLocalFonts={askLocalFonts}
               onDelete={() => selectedAnn && dispatch({ type: "removeAnn", id: selectedAnn.id })}
               onDuplicate={duplicateAnn}
+              imageActions={imageActions}
+              linkActions={linkActions}
             />
             <SearchBar
               open={searchOpen}
@@ -2091,6 +2242,17 @@ export default function App() {
         busy={splitBusy}
         onClose={() => setDialog(null)}
         onSplit={splitDoc}
+      />
+      <LinkDialog
+        draft={linkDraft}
+        pages={pages.length}
+        pageNumber={(id) => {
+          const i = pages.findIndex((p) => p.id === id);
+          return i < 0 ? null : i + 1;
+        }}
+        pageIdAt={(n) => pages[n - 1]?.id ?? null}
+        onSave={saveLink}
+        onClose={() => setLinkDraft(null)}
       />
       <ConvertDialog
         open={dialog === "convert"}

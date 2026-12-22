@@ -84,9 +84,16 @@ Todo está en el menú **Documento** de la barra superior.
   - Lo escrito en el formulario y las anotaciones salen en lo exportado. Se puede exportar todo, la página actual o las páginas elegidas. Si las páginas son un escaneo sin texto, Pliego lo avisa y sugiere reconocerlo primero.
 - **Fotos como páginas:** abre o suelta fotos JPG, PNG, WebP, GIF o BMP, solas o junto a PDF. Cada una se vuelve una página de sus mismas proporciones, derecha aunque el móvil la haya guardado girada. Una foto de un documento se puede pasar por **Reconocer texto**.
 
+## Fase 11: imágenes y enlaces del PDF
+
+- **Imágenes del PDF** (herramienta **Editar texto e imágenes**, tecla E): las fotos de la página se marcan con un recuadro punteado (no la que ocupa toda la página, como un escaneo: ahí se edita su texto reconocido). Al pulsar una se puede **mover**, **cambiar de tamaño**, **borrar**, **reemplazar** por otra (cabe en el mismo recuadro, centrada) o **guardar** como archivo, tal cual está en el PDF. Al descargar, la foto se mueve dentro del archivo sin volver a guardarla, así que no pierde calidad; borrada, sale del archivo. **Volver a como estaba** deshace los cambios de una foto.
+- **Enlaces:** con la herramienta de selección, los enlaces del PDF se siguen: a una página del documento o a la web, en otra pestaña.
+- **Herramienta Enlace** (tecla K): pulsa una palabra o dibuja un recuadro para enlazarlo a una página web, a un correo o a una página del documento. Los enlaces del archivo se pueden cambiar o borrar. **Enlazar direcciones escritas** convierte en enlaces todas las direcciones web y correos escritos sin enlace.
+- Al reordenar, borrar o copiar páginas, los enlaces del archivo siguen llevando a su página. Un enlace a una página que ya no está se quita.
+
 ## Fase 3: editar el texto del PDF
 
-Con **Editar texto del PDF** (`E`) cada línea o párrafo de la página se marca suavemente. Pulsa uno para cambiarlo:
+Con **Editar texto e imágenes** (`E`) cada línea o párrafo de la página se marca suavemente. Pulsa uno para cambiarlo:
 
 - El texto aparece listo para escribir, en su mismo lugar, con el tamaño y el color originales y la fuente más parecida (la misma, si la tienes instalada y diste permiso a las fuentes de tu equipo).
 - Arriba eliges si un clic toma una **Línea** o un **Párrafo** entero; un párrafo se vuelve a acomodar a su ancho mientras escribes.
@@ -110,7 +117,7 @@ Si el PDF tiene un formulario, sus campos se marcan en celeste y se rellenan dir
 
 ### Reconocer texto (OCR)
 
-Cuando abres un PDF escaneado (sus páginas son imágenes), Pliego lo avisa y ofrece **Reconocer texto**. También está en la barra de **Editar texto del PDF** (`E`) cuando la página es una imagen.
+Cuando abres un PDF escaneado (sus páginas son imágenes), Pliego lo avisa y ofrece **Reconocer texto**. También está en la barra de **Editar texto e imágenes** (`E`) cuando la página es una imagen.
 
 - El reconocimiento se hace en tu navegador con [Tesseract](https://github.com/naptha/tesseract.js) y el modelo de español: ninguna página sale de tu equipo.
 - Después puedes cambiar el texto del escaneo como en cualquier PDF: Pliego tapa la línea original con el color del papel y escribe la nueva con un tamaño y un color parecidos.
@@ -149,7 +156,7 @@ npm run check
 
 Corre todo en orden: tipos, lint, pruebas unitarias, compilación y pruebas en el navegador. Cada parte también se puede correr sola:
 
-- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades. Y el formulario: formatos, cálculos, campos obligatorios, el diseño de campos, los campos escritos en el PDF con sus scripts de Acrobat, los datos en FDF, XFDF, CSV y JSON, y la detección de campos. Y la conversión: la reducción de imágenes según el tamaño con que se dibujan, las imágenes repetidas, los párrafos, columnas, colores y fotos que pasan a Word y a texto, y las fotos que se abren como páginas.
+- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades. Y el formulario: formatos, cálculos, campos obligatorios, el diseño de campos, los campos escritos en el PDF con sus scripts de Acrobat, los datos en FDF, XFDF, CSV y JSON, y la detección de campos. Y la conversión: la reducción de imágenes según el tamaño con que se dibujan, las imágenes repetidas, los párrafos, columnas, colores y fotos que pasan a Word y a texto, y las fotos que se abren como páginas. Y las imágenes y enlaces del PDF: dónde está cada foto en páginas giradas, la foto movida o borrada sin volver a guardarla, los enlaces que siguen a su página al reordenar, y las direcciones escritas que se convierten en enlaces.
 - **`npm run test:e2e`**: pruebas en Chromium con Playwright (`tests/e2e`), sobre la app compilada. Abren PDF reales de `tests/fixtures`, hacen lo que haría una persona y revisan el archivo descargado. También prueban el uso sin conexión, el aviso de versión nueva, la accesibilidad con axe, el teclado, varios anchos de pantalla y un teléfono (Pixel 7). Una prueba falla si aparece cualquier error en la consola.
 - **`npm run lint`** y **`npm run typecheck`**.
 

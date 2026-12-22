@@ -111,9 +111,40 @@ export type ImageAnn = Base & Box & {
   kind: "image";
   src: string;
   mime: "image/png" | "image/jpeg";
+  /** Set when this is a picture of the page itself, taken up to be moved, resized, replaced or taken out. */
+  origin?: ImageOrigin;
 };
 
-export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn | NoteAnn | StampAnn;
+/** Where a picture of the page came from, and what became of it. */
+export type ImageOrigin = {
+  /** Which of the pictures the page draws it is, in drawing order. */
+  n: number;
+  /** Where it was, in page space. */
+  box: Box;
+  /** What the page shows under it (a picture of that box without it), to fill its old place on screen. */
+  under: string | null;
+  /** Taken out of the page. */
+  removed?: boolean;
+  /** Another picture stands in its place (the annotation's own): the old one goes. */
+  replaced?: boolean;
+};
+
+/** A picture of the page that was taken out: kept only so the change can be undone. */
+export const isRemovedImage = (a: Ann) => (a.kind === "image" || a.kind === "link") && !!a.origin?.removed;
+
+/** A link: an area of the page that leads to a web address, an e-mail or a page of the document. */
+export type LinkAnn = Base &
+  Box & {
+    kind: "link";
+    /** A web address, or "mailto:" and an e-mail. */
+    url?: string;
+    /** A page of this document, by its id. */
+    page?: string;
+    /** Set when this stands for a link the file had: its rectangle there, and whether it was taken out. */
+    origin?: { rect: [number, number, number, number]; removed?: boolean };
+  };
+
+export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn | NoteAnn | StampAnn | LinkAnn;
 export type AnnKind = Ann["kind"];
 
 export type Tool =
@@ -131,7 +162,8 @@ export type Tool =
   | "arrow"
   | "image"
   | "signature"
-  | "stamp";
+  | "stamp"
+  | "link";
 
 /** Text of the page chosen with the selection tool, to copy or mark. */
 export type TextSel = { pageId: string; rects: Box[]; text: string; dir: [number, number] };
@@ -248,4 +280,5 @@ export const TOOL_KEYS: Record<string, Tool> = {
   i: "image",
   f: "signature",
   l: "stamp",
+  k: "link",
 };

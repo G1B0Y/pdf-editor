@@ -16,8 +16,8 @@ test.describe("Editar el texto del PDF", () => {
   test("muestra los textos que se pueden cambiar y la barra lo explica", async ({ app, page }) => {
     await app.open("carta.pdf");
     await page.keyboard.press("e");
-    await expect(app.tool("Editar texto del PDF")).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("Pulsa un texto de la página para cambiarlo.")).toBeVisible();
+    await expect(app.tool("Editar texto e imágenes")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Pulsa un texto o una imagen de la página para cambiarlo.")).toBeVisible();
     await expect(page.locator(".desk .ann-target").first()).toBeVisible();
     expect(await page.locator(".desk .ann-target").count()).toBeGreaterThan(3);
   });

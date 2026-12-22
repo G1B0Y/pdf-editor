@@ -1460,6 +1460,84 @@ kbd {
   cursor: text;
 }
 
+/* Pictures of the page: a dashed frame says they can be taken up, as a whole. */
+.ann-image-target {
+  border: 1px dashed rgb(11 122 150 / 0.55);
+  background: rgb(11 122 150 / 0.04);
+  cursor: pointer;
+}
+
+.ann-image-target:hover {
+  border-style: solid;
+  background: rgb(11 122 150 / 0.1);
+}
+
+.desk[data-tool="edittext"] .ann-overlay .ann-hit[data-kind="image"] {
+  cursor: move;
+}
+
+/* Links of the page: followed with the selection tool, a faint underline of colour when the pointer is on them. */
+.ann-links {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ann-link {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: background-color var(--motion-150, 150ms) var(--ease-out);
+}
+
+.ann-link:hover {
+  background: rgb(11 122 150 / 0.1);
+}
+
+.ann-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* With the link tool every link shows: the file's own dashed, those of Pliego's solid. */
+.ann-link-target {
+  border: 1px dashed rgb(11 122 150 / 0.7);
+  background: rgb(11 122 150 / 0.06);
+  cursor: pointer;
+}
+
+.ann-link-target:hover {
+  border-style: solid;
+  background: rgb(11 122 150 / 0.14);
+}
+
+.ann-linkbox {
+  position: absolute;
+  border: 1px solid rgb(11 122 150 / 0.85);
+  background: rgb(11 122 150 / 0.1);
+  pointer-events: none;
+}
+
+.desk[data-tool="link"] .ann-overlay {
+  cursor: crosshair;
+}
+
+.desk[data-tool="link"] .ann-overlay .ann-hit {
+  cursor: move;
+}
+
+.pb-link-where {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+img.ann-cover {
+  display: block;
+  user-select: none;
+}
+
 .pb-hint {
   padding: 0 8px 0 6px;
   color: var(--graphite);

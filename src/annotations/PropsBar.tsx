@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EyeOff, Bold, ClipboardCopy, Copy, Highlighter, Italic, MessageSquarePlus, RotateCcw, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
+import { EyeOff, Bold, ClipboardCopy, Copy, Download, ExternalLink, Highlighter, ImageUp, Italic, Link2, MessageSquarePlus, Pencil, RotateCcw, ScanSearch, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { canUseLocalFonts, fontLabel, localId } from "./fonts";
 import { FONT_SIZES, INK_COLORS, MARKER_COLORS, NOTE_COLORS, STAMPS, WIDTHS, type AnnKind, type MarkKind, type ToolProps } from "./types";
@@ -8,6 +8,11 @@ type Ctx = AnnKind | "signature" | "edittext" | "textsel" | null;
 
 /** What can be done with text chosen on the page. */
 export type TextActions = { copy: () => void; mark: (kind: MarkKind) => void; comment: () => void };
+
+/** What can be done with a selected picture: another in its place, save it, and for one of the page's own, undo the edit. */
+export type ImageActions = { replace: () => void; save: () => void; restore?: () => void };
+/** For the link tool: find the addresses written without a link; for a chosen link: change it, follow it. */
+export type LinkActions = { detect: () => void; detecting: boolean; edit?: () => void; open?: () => void; where?: string; restore?: () => void };
 
 const OTHER_STAMP = "__other__";
 
@@ -28,12 +33,14 @@ type Props = {
   onDelete: () => void;
   onDuplicate: () => void;
   textActions?: TextActions;
+  imageActions?: ImageActions;
+  linkActions?: LinkActions;
 };
 
 const LOAD_LOCAL = "__load_local__";
 
 export function PropsBar(props: Props) {
-  const { ctx, values, selected, replacing, onPageText, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate, textActions } = props;
+  const { ctx, values, selected, replacing, onPageText, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate, textActions, imageActions, linkActions } = props;
   const { mounted, state } = usePresence(!!ctx);
   /** "Otro texto…" was chosen: the field stays open even while it holds a preset's word. */
   const [custom, setCustom] = useState(false);
@@ -97,6 +104,47 @@ export function PropsBar(props: Props) {
     );
   }
 
+  if (ctx === "link" && linkActions) {
+    return (
+      <div className="propsbar" data-state={state} role="toolbar" aria-label="Propiedades">
+        {selected ? (
+          <>
+            <span className="pb-hint pb-link-where" title={linkActions.where}>
+              {linkActions.where ?? "No lleva a ninguna parte"}
+            </span>
+            <button type="button" className="pb-text" onClick={linkActions.edit}>
+              <Pencil size={16} aria-hidden="true" />
+              Editar enlace…
+            </button>
+            {linkActions.open && (
+              <button type="button" className="pb-toggle" aria-label="Abrir enlace" title="Abrir enlace" onClick={linkActions.open}>
+                <ExternalLink size={16} aria-hidden="true" />
+              </button>
+            )}
+            <span className="pb-sep" aria-hidden="true" />
+            {linkActions.restore && (
+              <button type="button" className="pb-toggle" aria-label="Volver a como estaba" title="Volver a como estaba" onClick={linkActions.restore}>
+                <RotateCcw size={16} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className="pb-toggle pb-danger" aria-label="Eliminar enlace" title="Eliminar enlace" onClick={onDelete}>
+              <Trash2 size={16} aria-hidden="true" />
+            </button>
+          </>
+        ) : (
+          <>
+            <Link2 size={16} aria-hidden="true" className="pb-icon" />
+            <span className="pb-hint">Pulsa una palabra o dibuja un recuadro para enlazarlo. Pulsa un enlace para cambiarlo.</span>
+            <button type="button" className="pb-text pb-cta" onClick={linkActions.detect} disabled={linkActions.detecting}>
+              <ScanSearch size={16} aria-hidden="true" />
+              {linkActions.detecting ? "Buscando…" : "Enlazar direcciones escritas"}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
   if (ctx === "edittext") {
     return (
       <div className="propsbar" data-state={state} role="toolbar" aria-label="Propiedades">
@@ -117,7 +165,7 @@ export function PropsBar(props: Props) {
             </button>
           </>
         ) : (
-          <span className="pb-hint">Pulsa un texto de la página para cambiarlo.</span>
+          <span className="pb-hint">Pulsa un texto o una imagen de la página para cambiarlo.</span>
         )}
       </div>
     );
@@ -290,6 +338,25 @@ export function PropsBar(props: Props) {
               Relleno
             </button>
           </div>
+        </>
+      )}
+
+      {ctx === "image" && selected && imageActions && (
+        <>
+          <button type="button" className="pb-text" onClick={imageActions.replace}>
+            <ImageUp size={16} aria-hidden="true" />
+            Reemplazar…
+          </button>
+          <button type="button" className="pb-text" onClick={imageActions.save}>
+            <Download size={16} aria-hidden="true" />
+            Guardar imagen
+          </button>
+          {imageActions.restore && (
+            <button type="button" className="pb-toggle" aria-label="Volver a como estaba" title="Volver a como estaba" onClick={imageActions.restore}>
+              <RotateCcw size={16} aria-hidden="true" />
+            </button>
+          )}
+          <span className="pb-sep" aria-hidden="true" />
         </>
       )}
 

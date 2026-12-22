@@ -4,6 +4,7 @@ import {
   EyeOff,
   Highlighter,
   ImagePlus,
+  Link2,
   MessageSquareText,
   MousePointer2,
   PenLine,
@@ -19,7 +20,7 @@ import type { Tool } from "./types";
 
 const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }> = [
   { tool: "select", label: "Seleccionar", key: "V", Icon: MousePointer2 },
-  { tool: "edittext", label: "Editar texto del PDF", key: "E", Icon: TextCursorInput },
+  { tool: "edittext", label: "Editar texto e imágenes", key: "E", Icon: TextCursorInput },
   { tool: "highlight", label: "Resaltar", key: "H", Icon: Highlighter },
   { tool: "underline", label: "Subrayar", key: "S", Icon: Underline },
   { tool: "strike", label: "Tachar", key: "X", Icon: Strikethrough },
@@ -33,10 +34,11 @@ const TOOLS: Array<{ tool: Tool; label: string; key: string; Icon: typeof Type }
   { tool: "image", label: "Imagen", key: "I", Icon: ImagePlus },
   { tool: "signature", label: "Firma", key: "F", Icon: Signature },
   { tool: "stamp", label: "Sello", key: "L", Icon: Stamp },
+  { tool: "link", label: "Enlace", key: "K", Icon: Link2 },
 ];
 
 /** Groups: pointer, the page's own text, marks on the text, writing, shapes, things you bring in. */
-const GROUP_ENDS = new Set<Tool>(["select", "edittext", "redact", "ink", "arrow"]);
+const GROUP_ENDS = new Set<Tool>(["select", "edittext", "redact", "ink", "arrow", "stamp"]);
 
 export function ToolPalette({ tool, onTool }: { tool: Tool; onTool: (t: Tool) => void }) {
   return (

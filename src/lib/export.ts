@@ -27,7 +27,7 @@ import {
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
-import { NOTE_SIZE, type Ann, type Box, type NoteAnn, type TextAnn } from "../annotations/types";
+import { NOTE_SIZE, type Ann, type Box, type LinkAnn, type NoteAnn, type TextAnn } from "../annotations/types";
 import { EMPTY_SETTINGS, type Bookmark, type DocSettings } from "../pages/types";
 import { headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
 import { pageView } from "../pages/geometry";
@@ -35,6 +35,8 @@ import { eraseText } from "../textedit/pdfPage";
 import { cleanPage, dropSignatureFields } from "../security/sanitize";
 import { encryptDocument } from "../security/encrypt";
 import type { Signer } from "../security/signature";
+import { editPageImages, type ImageEdit } from "../imageedit/content";
+import { addLink, pdfRect, readLinks, settleLinks, type FileLink } from "../links/links";
 import { cutLines, dropFields, dropUnreachable, redactPage, replaceWithPicture, touchesAny, type Raster } from "../security/redact";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import { calcOrder, writeFields, type FieldPlace } from "../forms/write";
@@ -162,6 +164,11 @@ export async function buildPdf(
 
   // Pages of one file are copied together, so a field with boxes on several pages stays one field.
   const sources = new Map<string, PDFDocument>();
+  const fileLinks = new Map<string, FileLink[]>();
+  /** Links to write once every page is in place (a link to a page needs that page's object). */
+  const linkJobs: Array<{ page: PDFPage; rect: [number, number, number, number]; url?: string; to?: string }> = [];
+  /** Each written page, with the links of the file it keeps and those of them Pliego changed or took out. */
+  const written: Array<{ page: PDFPage; key: string; drop: Array<[number, number, number, number]> }> = [];
   let flattenFailed = false;
   const copies = new Map<string, PDFPage[]>();
   for (const docId of new Set(pages.map((p) => p.docId))) {
@@ -170,6 +177,14 @@ export async function buildPdf(
     if (filled.flattenFailed) flattenFailed = true;
     sources.set(docId, filled.pdf);
     const indices = pages.filter((p) => p.docId === docId).map((p) => p.index);
+    // Where the file's links lead, read before copying: a link to a page is put right once its page is written.
+    for (const i of new Set(indices)) {
+      try {
+        fileLinks.set(`${docId}:${i}`, readLinks(filled.pdf, i, docs[docId].sizes[i].rotate));
+      } catch {
+        fileLinks.set(`${docId}:${i}`, []);
+      }
+    }
     const copied = await out.copyPages(filled.pdf, indices);
     copies.set(docId, copied);
   }
@@ -200,6 +215,25 @@ export async function buildPdf(
     out.addPage(copy);
 
     let list = byPage.get(ref.id) ?? [];
+    // The page's own pictures that were moved, resized, replaced or taken out: the content says so first.
+    const imageEdits = list.flatMap((a): ImageEdit[] => {
+      if (a.kind !== "image" || !a.origin) return [];
+      const o = a.origin;
+      if (o.removed || o.replaced) return [{ n: o.n, remove: true }];
+      const same = Math.abs(a.x - o.box.x) + Math.abs(a.y - o.box.y) + Math.abs(a.w - o.box.w) + Math.abs(a.h - o.box.h) < 0.01;
+      return same ? [] : [{ n: o.n, to: { x: a.x, y: a.y, w: a.w, h: a.h } }];
+    });
+    if (imageEdits.length) editPageImages(copy, size.rotate, imageEdits);
+    // Only a replacement is drawn as a picture of Pliego's; the others are in the content already.
+    list = list.filter((a) => a.kind !== "image" || !a.origin || (a.origin.replaced && !a.origin.removed));
+    // Links are not drawn: they are written as links, placed now, before any cropping moves the page's box.
+    const links = list.filter((a): a is LinkAnn => a.kind === "link");
+    list = list.filter((a) => a.kind !== "link");
+    written.push({ page: copy, key: `${ref.docId}:${ref.index}`, drop: links.flatMap((a) => (a.origin ? [a.origin.rect] : [])) });
+    for (const a of links) {
+      if (a.origin?.removed || (!a.url && !a.page)) continue;
+      linkJobs.push({ page: copy, rect: pdfRect(copy, size.rotate, a), url: a.url, to: a.page });
+    }
     signaturesDropped += dropSignatureFields(copy);
     // Hidden data the file brought goes before anything of Pliego's is added to the page.
     if (settings.cleanup) cleanPage(copy, size.rotate, settings.cleanup);
@@ -264,6 +298,18 @@ export async function buildPdf(
       drawDecor(copy, size.rotate + ref.rotation, seen.width, seen.height, settings, facts, decorFonts);
     }
     pageRefs.set(ref.id, copy.ref);
+  }
+
+  // The file's own links: those to a page lead to where it is now; then Pliego's links.
+  const firstOf = new Map<string, PDFRef>();
+  for (const p of pages) if (!firstOf.has(`${p.docId}:${p.index}`)) firstOf.set(`${p.docId}:${p.index}`, pageRefs.get(p.id)!);
+  for (const w of written) {
+    const docId = w.key.slice(0, w.key.lastIndexOf(":"));
+    settleLinks(w.page, fileLinks.get(w.key) ?? [], w.drop, (i) => firstOf.get(`${docId}:${i}`) ?? null);
+  }
+  for (const job of linkJobs) {
+    if (job.url) addLink(job.page, job.rect, { url: job.url });
+    else if (job.to && pageRefs.has(job.to)) addLink(job.page, job.rect, { page: pageRefs.get(job.to)! });
   }
 
   writeOutline(out, settings.bookmarks, pageRefs);

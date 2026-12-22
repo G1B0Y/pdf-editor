@@ -3,8 +3,12 @@ import type { Action, SourceDoc } from "../store";
 import { uid } from "../store";
 import { makeReplacement, pageTargets, type Target } from "../textedit/replace";
 import type { TextLine } from "../textedit/lines";
-import type { Ann, Box, MarkKind, NoteAnn, StampAnn, TextAnn, TextSel, Tool, ToolProps } from "./types";
-import { LINE_HEIGHT, MARK_KINDS, NOTE_SIZE, REDACT_COLOR, isMark, onText } from "./types";
+import type { Ann, Box, ImageAnn, LinkAnn, MarkKind, NoteAnn, StampAnn, TextAnn, TextSel, Tool, ToolProps } from "./types";
+import { LINE_HEIGHT, MARK_KINDS, NOTE_SIZE, REDACT_COLOR, isMark, isRemovedImage, onText } from "./types";
+import type { PageImage } from "../imageedit/content";
+import { coverBox as imageCoverBox, imagesOf, openImage } from "../imageedit/picture";
+import { safeUrl, type FileLink } from "../links/links";
+import { linksOf, sameRect } from "../links/pageLinks";
 import {
   arrowHead,
   bbox,
@@ -42,6 +46,14 @@ export type LayerControl = {
   onOpenNote: (id: string) => void;
   /** Name written on new notes. */
   author: string;
+  /** A link was drawn (to say where it leads) or asked to be changed. */
+  onEditLink: (ann: LinkAnn, isNew: boolean) => void;
+  /** Shows a page of the document (a link to it was followed). */
+  onGoToPage: (pageId: string) => void;
+  /** The page of the document that is page `index` of file `docId`, if it is still there. */
+  pageIdFor: (docId: string, index: number) => string | null;
+  /** How a page of the document is called, for a link's tooltip ("página 3"). */
+  pageLabel: (pageId: string) => string | null;
 };
 
 /** A place the search found on this page; the current one stands out. */
@@ -102,10 +114,24 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     };
   }, [editText, source?.doc, source?.index, source?.ocr, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The page's own pictures, read once the edit tool is in use: each can be taken up to move or change.
+  const [images, setImages] = useState<PageImage[] | null>(null);
+  const [openingImage, setOpeningImage] = useState<number | null>(null);
+  useEffect(() => {
+    if (!editText || !source) return;
+    let live = true;
+    // A picture that fills the page is its background or a scan: its text is what is edited, not the picture.
+    const page = W * H;
+    imagesOf(source.doc, source.index).then((list) => live && setImages(list.filter((i) => i.box.w * i.box.h < page * 0.8)));
+    return () => {
+      live = false;
+    };
+  }, [editText, source?.doc, source?.index]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The page's characters, for marking text and choosing it: read once the page is near the screen,
   // so a long document does not read all its pages at once. Text read by OCR counts too.
   const marking = isMarkTool(tool) && !!control && !!source;
-  const wantsText = !!control && !!source && (marking || tool === "select");
+  const wantsText = !!control && !!source && (marking || tool === "select" || tool === "link");
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const el = ref.current;
@@ -129,6 +155,18 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     };
   }, [loadText, source?.doc, source?.index, source?.ocr]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The file's own links on this page, read once it is near the screen.
+  const [fileLinks, setFileLinks] = useState<FileLink[] | null>(null);
+  const loadLinks = !!control && !!source && visible;
+  useEffect(() => {
+    if (!loadLinks || !source) return;
+    let live = true;
+    linksOf(source.doc, source.index).then((l) => live && setFileLinks(l));
+    return () => {
+      live = false;
+    };
+  }, [loadLinks, source?.doc, source?.index]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Text boxes that stand in for the page's own text, including the one being typed.
   const replacing = useMemo(() => {
     const list = anns.filter((a): a is TextAnn => a.kind === "text" && !!a.replace);
@@ -143,8 +181,27 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     if (drag && (drag.mode === "move" || drag.mode === "resize" || drag.mode === "point")) list = anns.map((a) => (a.id === drag.ann.id ? drag.ann : a));
     if (drag?.mode === "create" || drag?.mode === "mark") list = [...anns, drag.ann];
     if (editing) list = list.filter((a) => a.id !== editing.ann.id);
-    return list;
+    // A picture of the page that was taken out shows nothing (its old place is covered).
+    return list.filter((a) => !isRemovedImage(a));
   }, [anns, drag, editing]);
+
+  // Pictures of the page taken up to edit: their old place shows the page without them.
+  const lifted = useMemo(() => anns.filter((a): a is ImageAnn => a.kind === "image" && !!a.origin), [anns]);
+  const liftedN = useMemo(() => new Set(lifted.map((a) => a.origin!.n)), [lifted]);
+  // The file's links not taken up to change: they stay as the file has them.
+  const freeLinks = useMemo(() => {
+    const taken = anns.flatMap((a) => (a.kind === "link" && a.origin ? [a.origin.rect] : []));
+    return (fileLinks ?? []).filter((l) => !taken.some((r) => sameRect(r, l.rect)));
+  }, [anns, fileLinks]);
+
+  /** Where a link leads, to follow it and to say so. */
+  const linkTarget = (l: { url?: string; page?: string | number }) => {
+    if (l.url) return safeUrl(l.url) ? { href: l.url, label: l.url.replace(/^mailto:/, "") } : null;
+    if (l.page === undefined || !control) return null;
+    const pid = typeof l.page === "number" ? (source ? control.pageIdFor(source.doc.id, l.page) : null) : l.page;
+    const label = pid ? control.pageLabel(pid) : null;
+    return pid && label ? { page: pid, label: `Ir a la ${label}` } : null;
+  };
 
   // Layout of text boxes (lines, size), recomputed once the fonts can be measured.
   const textLayout = useMemo(() => {
@@ -256,12 +313,58 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
     const handle = target.dataset.handle as Handle | "p1" | "p2" | undefined;
     const hitId = target.closest<HTMLElement>("[data-ann]")?.dataset.ann;
 
-    if (tool === "edittext" && !handle) {
+    // A link of the page, followed with the selection tool: the browser does it.
+    if (tool === "select" && target.closest(".ann-link")) return;
+    const existing = hitId ? anns.find((a) => a.id === hitId) : null;
+    // Pictures in the edit tool, links in the link tool: picked and moved as with the selection tool.
+    const passThrough = (tool === "edittext" && existing?.kind === "image") || (tool === "link" && existing?.kind === "link");
+    if (tool === "link" && !handle && !passThrough) {
+      const fl = target.closest<HTMLElement>("[data-file-link]")?.dataset.fileLink;
+      const link = fl != null ? freeLinks[Number(fl)] : undefined;
+      if (link && source) {
+        e.preventDefault();
+        const pid = link.page !== undefined ? control.pageIdFor(source.doc.id, link.page) : null;
+        const ann: LinkAnn = {
+          id: uid("a"),
+          pageId,
+          kind: "link",
+          ...link.box,
+          ...(link.url ? { url: link.url } : {}),
+          ...(pid ? { page: pid } : {}),
+          origin: { rect: link.rect },
+        };
+        control.dispatch({ type: "addAnn", ann });
+        return;
+      }
+    }
+    if (tool === "edittext" && !handle && !passThrough) {
       e.preventDefault();
-      const existing = hitId ? anns.find((a) => a.id === hitId) : null;
       if (existing?.kind === "text") {
         control.dispatch({ type: "selectAnn", id: existing.id });
         setEditing({ ann: existing, isNew: false });
+        return;
+      }
+      const iid = target.closest<HTMLElement>("[data-image]")?.dataset.image;
+      const img = iid != null ? images?.find((x) => x.n === Number(iid)) : undefined;
+      if (img && source) {
+        control.dispatch({ type: "selectAnn", id: null });
+        if (openingImage != null) return;
+        setOpeningImage(img.n);
+        openImage(source.doc, source.index, img)
+          .then((o) => {
+            const ann: ImageAnn = {
+              id: uid("a"),
+              pageId,
+              kind: "image",
+              ...img.box,
+              src: o.src,
+              mime: o.mime,
+              origin: { n: img.n, box: img.box, under: o.under },
+            };
+            control.dispatch({ type: "addAnn", ann });
+          })
+          .catch((err) => console.warn(err))
+          .finally(() => setOpeningImage(null));
         return;
       }
       const tid = target.closest<HTMLElement>("[data-target]")?.dataset.target;
@@ -275,7 +378,7 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
       return;
     }
 
-    if (tool === "select" || handle) {
+    if (tool === "select" || handle || passThrough) {
       const id = hitId ?? (handle ? control.selectedId : null);
       const ann = id ? anns.find((a) => a.id === id) : null;
       if (!ann) {
@@ -362,6 +465,9 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         break;
       case "redact":
         ann = { ...base, kind: "redact", x: p.x, y: p.y, w: 0, h: 0, color: REDACT_COLOR };
+        break;
+      case "link":
+        ann = { ...base, kind: "link", x: p.x, y: p.y, w: 0, h: 0 };
         break;
       case "arrow":
         ann = { ...base, kind: "arrow", x1: p.x, y1: p.y, x2: p.x, y2: p.y, color: props.color, width: props.width };
@@ -495,6 +601,16 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         return;
       }
       const b = bbox(a);
+      if (a.kind === "link") {
+        // A click links the word under it; a drag, the box drawn.
+        let box: Box = b;
+        if (Math.max(b.w, b.h) * scale < 4) {
+          const i = glyphs ? glyphAt(glyphs, b.x, b.y, true) : -1;
+          box = i >= 0 && glyphs ? union(rangeRects(glyphs, ...wordAt(glyphs, i))) : clampBox({ x: b.x - 60, y: b.y - 8, w: 120, h: 16 }, W, H);
+        }
+        control.onEditLink({ ...a, ...box }, true);
+        return;
+      }
       // A click without dragging places a shape of a sensible size.
       if (Math.max(b.w, b.h) * scale < 4) {
         if (a.kind === "arrow") {
@@ -541,6 +657,20 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
 
   return (
     <>
+    {/* The page as it is without its pictures that were taken up: shown where they were. */}
+    {lifted.length > 0 && (
+      <div className="ann-overlay ann-covers" style={{ width: W, height: H, transform }} aria-hidden="true">
+        {lifted.map((a) => {
+          const b = imageCoverBox(a.origin!.box);
+          const style = { left: b.x, top: b.y, width: b.w, height: b.h };
+          return a.origin!.under ? (
+            <img key={a.id} className="ann-cover" src={a.origin!.under} alt="" draggable={false} style={style} />
+          ) : (
+            <div key={a.id} className="ann-cover" style={{ ...style, background: "#fff" }} />
+          );
+        })}
+      </div>
+    )}
     {/* Patches over the page's own text where a replacement stands in for it. */}
     {replacing.length > 0 && (
       <div className="ann-overlay ann-covers" style={{ width: W, height: H, transform }} aria-hidden="true">
@@ -716,6 +846,73 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         })}
       </svg>
 
+      {/* Links: followed with the selection tool, shown and picked with the link tool. */}
+      {interactive && tool === "select" && (
+        <div className="ann-links">
+          {[
+            ...freeLinks.map((l, i) => ({ key: `f${i}`, box: l.box, t: linkTarget(l) })),
+            ...shown.flatMap((a) => (a.kind === "link" ? [{ key: a.id, box: bbox(a), t: linkTarget(a) }] : [])),
+          ].map(({ key, box, t }) =>
+            t ? (
+              <a
+                key={key}
+                className="ann-link"
+                href={"href" in t ? t.href : `#${t.page}`}
+                target={"href" in t ? "_blank" : undefined}
+                rel={"href" in t ? "noopener noreferrer" : undefined}
+                title={t.label}
+                aria-label={t.label}
+                draggable={false}
+                onClick={
+                  "page" in t
+                    ? (e) => {
+                        e.preventDefault();
+                        control!.onGoToPage(t.page!);
+                      }
+                    : undefined
+                }
+                style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+              />
+            ) : null,
+          )}
+        </div>
+      )}
+      {interactive && tool === "link" && (
+        <div className="ann-targets ann-link-targets">
+          {freeLinks.map((l, i) => (
+            <div
+              key={i}
+              data-file-link={i}
+              className="ann-target ann-link-target"
+              title={linkTarget(l)?.label ?? "Enlace"}
+              style={{ left: l.box.x, top: l.box.y, width: l.box.w, height: l.box.h, borderWidth: hairline }}
+            />
+          ))}
+          {shown.map((a) =>
+            a.kind === "link" ? (
+              <div key={a.id} className="ann-linkbox" style={{ left: a.x, top: a.y, width: a.w, height: a.h, borderWidth: hairline }} />
+            ) : null,
+          )}
+        </div>
+      )}
+
+      {editText && images && (
+        <div className="ann-targets ann-image-targets">
+          {images
+            .filter((img) => !liftedN.has(img.n))
+            .map((img) => (
+              <div
+                key={img.n}
+                data-image={img.n}
+                data-opening={openingImage === img.n}
+                className="ann-target ann-image-target"
+                title="Imagen: púlsala para moverla, cambiar su tamaño, reemplazarla o quitarla"
+                style={{ left: img.box.x, top: img.box.y, width: img.box.w, height: img.box.h, borderWidth: hairline }}
+              />
+            ))}
+        </div>
+      )}
+
       {editText && targets && (
         <div className="ann-targets" data-scope={scope}>
           {targets
@@ -736,9 +933,14 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
         </div>
       )}
 
-      {interactive && (tool === "select" || editText) && (
+      {interactive && (tool === "select" || editText || tool === "link") && (
         <div className="ann-hits">
-          {(editText ? shown.filter((a) => a.kind === "text" && a.replace) : shown).map((a) => {
+          {(editText
+            ? shown.filter((a) => (a.kind === "text" && a.replace) || a.kind === "image")
+            : tool === "link"
+              ? shown.filter((a) => a.kind === "link")
+              : shown.filter((a) => a.kind !== "link")
+          ).map((a) => {
             const pad = 4 / scale;
             // Marked text is picked on its lines, not on the whole area they span.
             if (onText(a))
@@ -758,6 +960,7 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
               <div
                 key={a.id}
                 data-ann={a.id}
+                data-kind={a.kind === "image" ? "image" : undefined}
                 className="ann-hit"
                 style={{ left: b.x - pad, top: b.y - pad, width: b.w + pad * 2, height: b.h + pad * 2 }}
               />

@@ -41,7 +41,7 @@ const num = (d: PDFDict, key: string, ctx: PDFDocument["context"]) => {
 };
 
 /** The one filter of a stream (a name or a one-element array), "" for none, null for a chain. */
-function filterOf(d: PDFDict): string | null {
+export function filterOf(d: PDFDict): string | null {
   const f = d.get(PDFName.of("Filter"));
   if (!f) return "";
   if (f instanceof PDFName) return f.decodeText();
@@ -53,7 +53,7 @@ function filterOf(d: PDFDict): string | null {
 }
 
 /** Samples per pixel of a colour space Pliego can redraw: gray or RGB, plain or with an ICC profile. */
-function channelsOf(doc: PDFDocument, d: PDFDict): { channels: 1 | 3; icc: boolean } | null {
+export function channelsOf(doc: PDFDocument, d: PDFDict): { channels: 1 | 3; icc: boolean } | null {
   const cs = doc.context.lookup(d.get(PDFName.of("ColorSpace")));
   if (cs instanceof PDFName) {
     const n = cs.decodeText();

@@ -227,6 +227,7 @@ export function ShortcutsDialog({ open, onClose, mod }: { open: boolean; onClose
     ["Censurar", [["B"]]],
     ["Nota", [["N"]]],
     ["Sello", [["L"]]],
+    ["Enlace", [["K"]]],
     ["Dibujar", [["D"]]],
     ["Rectángulo y elipse", [["U"], ["O"]]],
     ["Flecha", [["A"]]],

@@ -20,9 +20,14 @@ async function exportAs(app: App, format: RegExp, setup?: (d: ReturnType<typeof 
   const d = dialog(app, "Exportar como");
   await d.getByRole("radio", { name: format }).check();
   await setup?.(d);
+  // Read while it shows: the notice goes away after a few seconds, and a busy machine can take that long.
+  // A notice still showing from an export before is not this one.
+  const before = (await app.toast().count()) ? await app.toast().first().textContent() : null;
+  const fresh = app.toast().filter({ hasText: "Exportado:" });
+  const notice = (before ? fresh.filter({ hasNotText: before }) : fresh).first().textContent({ timeout: 60_000 });
   const file = await app.download(() => d.getByRole("button", { name: "Exportar" }).click());
   await expect(d).toBeHidden();
-  await expect(app.toast()).toContainText(`Exportado: ${file.name}`);
+  expect(await notice).toContain(`Exportado: ${file.name}`);
   return file;
 }
 

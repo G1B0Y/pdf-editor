@@ -45,7 +45,7 @@ test.describe("Reconocer texto (OCR)", () => {
     await bar.getByRole("button", { name: "Reconocer texto" }).click();
     await expect(app.toast()).toContainText("Texto reconocido", { timeout: 60_000 });
     await expect(page.locator(".desk .ann-target").first()).toBeVisible();
-    await expect(bar).toContainText("Pulsa un texto de la página para cambiarlo.");
+    await expect(bar).toContainText("Pulsa un texto o una imagen de la página para cambiarlo.");
     await page.keyboard.press("ControlOrMeta+z");
     await expect(page.locator(".desk .ann-target")).toHaveCount(0);
     await expect(bar).toContainText("Esta página es una imagen escaneada.");

@@ -105,6 +105,8 @@ export type Action =
   | { type: "addAnns"; anns: Ann[] }
   | { type: "updateAnn"; ann: Ann }
   | { type: "removeAnn"; id: string }
+  /** A picture of the page goes back to how the file had it: the edit is dropped. */
+  | { type: "restoreImage"; id: string }
   | { type: "selectAnn"; id: string | null }
   | { type: "setField"; key: string; value: FieldValue }
   /** Several values as one step (imported data, a cleared form). */
@@ -289,6 +291,24 @@ export function reducer(state: State, action: Action): State {
       return commit(state, state.pages, { anns });
     }
     case "removeAnn": {
+      const gone = state.anns.find((a) => a.id === action.id);
+      if (!gone) return state;
+      // A picture of the page itself stays on record as taken out: the file must lose it too.
+      if ((gone.kind === "image" || gone.kind === "link") && gone.origin) {
+        if (gone.origin.removed) return state;
+        return commit(state, state.pages, {
+          anns: state.anns.map((a) =>
+            a.id === gone.id ? ({ ...gone, origin: { ...gone.origin!, removed: true, ...(gone.kind === "image" ? { replaced: false } : {}) } } as Ann) : a,
+          ),
+          annSel: state.annSel === action.id ? null : state.annSel,
+        });
+      }
+      return commit(state, state.pages, {
+        anns: state.anns.filter((a) => a.id !== action.id),
+        annSel: state.annSel === action.id ? null : state.annSel,
+      });
+    }
+    case "restoreImage": {
       if (!state.anns.some((a) => a.id === action.id)) return state;
       return commit(state, state.pages, {
         anns: state.anns.filter((a) => a.id !== action.id),
