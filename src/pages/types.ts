@@ -1,6 +1,7 @@
 import type { Cleanup } from "../security/sanitize";
 import type { Box } from "../annotations/types";
 import { EMPTY_FORM, type FormDesign } from "../forms/model";
+import type { OptimizeLevel } from "../convert/optimize";
 
 /** Where a line of a header or footer sits on the page. */
 export type Slot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
@@ -75,11 +76,13 @@ export type DocSettings = {
   cleanup: Cleanup | null;
   /** Form fields designed here, and the file's own fields they replace. */
   form: FormDesign;
+  /** How much lighter the downloaded file is made; null: as it is. */
+  optimize: OptimizeLevel | null;
 };
 
 export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };
 
-export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bookmarks: [], meta: EMPTY_META, security: null, cleanup: null, form: EMPTY_FORM };
+export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bookmarks: [], meta: EMPTY_META, security: null, cleanup: null, form: EMPTY_FORM, optimize: null };
 
 export const DEFAULT_HEADER: HeaderFooter = {
   slots: { tl: "", tc: "", tr: "", bl: "", bc: "{n}", br: "" },

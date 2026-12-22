@@ -50,7 +50,7 @@ export function Welcome({ dragging, busy, onPick, onInstall }: Props) {
       </section>
 
       <footer className="welcome-foot">
-        <p>Puedes soltar varios PDF a la vez: se unen en el orden en que los elijas.</p>
+        <p>Puedes soltar varios PDF o fotos a la vez: se unen en el orden en que los elijas.</p>
         {onInstall && (
           <button type="button" className="btn btn-quiet install-btn" onClick={onInstall}>
             <MonitorDown size={16} aria-hidden="true" />

@@ -52,9 +52,9 @@ test.describe("Abrir archivos", () => {
     void app;
   });
 
-  test("rechaza archivos que no son PDF con un mensaje claro", async ({ app, page }) => {
-    await app.fileInput.setInputFiles(fixturePath("logo.png"));
-    await expect(app.toast()).toContainText("«logo.png» no es un PDF");
+  test("rechaza archivos que no son PDF ni imágenes con un mensaje claro", async ({ app, page }) => {
+    await app.fileInput.setInputFiles({ name: "notas.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from("PK") });
+    await expect(app.toast()).toContainText("«notas.docx» no es un PDF ni una imagen");
     await expect(page.getByRole("button", { name: "Elegir PDF" })).toBeVisible();
   });
 

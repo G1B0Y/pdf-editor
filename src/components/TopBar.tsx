@@ -1,4 +1,4 @@
-import { LockKeyhole, ChevronDown, Download, FileCog, FilePlus2, Keyboard, LayoutGrid, MessageSquareText, Minus, Plus, Redo2, Rows3, Search, Undo2, X } from "lucide-react";
+import { LockKeyhole, Shrink, ChevronDown, Download, FileCog, FilePlus2, Keyboard, LayoutGrid, MessageSquareText, Minus, Plus, Redo2, Rows3, Search, Undo2, X } from "lucide-react";
 import { Menu, type MenuItem } from "./Menu";
 import { IconButton } from "./IconButton";
 import { Wordmark } from "./Welcome";
@@ -33,6 +33,8 @@ type Props = {
   docMenu: MenuItem[];
   /** The download is protected with a password or limits. */
   locked?: boolean;
+  /** The download is made lighter. */
+  lighter?: boolean;
 };
 
 export function TopBar(p: Props) {
@@ -44,6 +46,7 @@ export function TopBar(p: Props) {
         <div className="docmeta">
           <span className="docname" title={p.name}>
             {p.locked && <LockKeyhole size={12} className="doc-lock" aria-label="Se descarga con contraseña" role="img" />}
+            {p.lighter && <Shrink size={12} className="doc-lock" aria-label="Se descarga con el tamaño reducido" role="img" />}
             {p.name}
           </span>
           <span className="docstate" title={`${pagesLabel(p.pageCount)}, ${p.dirty ? "con cambios sin descargar" : "sin cambios"}`}>

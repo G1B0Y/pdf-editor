@@ -74,6 +74,16 @@ Todo está en el menú **Documento** de la barra superior.
 - **Detectar campos:** en un formulario sin campos (impreso o escaneado), busca las líneas para escribir, las cajas vacías, las celdas de tablas y las casillas, y crea los campos con el nombre del texto que tienen al lado o encima. Las líneas de fecha, firma, correo o teléfono reciben el tipo que corresponde.
 - **Datos del formulario** (menú Documento): exporta las respuestas en XFDF, FDF, CSV o JSON, impórtalas desde cualquiera de esos formatos (también los que crea Acrobat) y vacía el formulario. Todo se puede deshacer.
 
+## Fase 10: convertir y reducir
+
+- **Reducir tamaño** (menú Documento): elige entre **Ligera**, **Equilibrada** y **Máxima** viendo cuánto pesará el PDF con cada una. Las fotos se vuelven a guardar a la resolución con la que se ven en la página (220, 150 o 96 ppp), las imágenes repetidas se guardan una sola vez y lo que estaba sin comprimir se comprime. El texto, los formularios y las firmas no cambian. El aviso de descarga dice cuánto pesa y cuánto se ahorró.
+- **Exportar como Word, imagen o texto** (menú Documento):
+  - **Word (.docx):** el texto se puede editar, con su letra, tamaño, negrita, cursiva y color, los párrafos unidos y alineados como en el PDF, las columnas con tabulaciones, las fotos en su lugar y el tamaño de cada página. Las líneas y fondos dibujados no pasan.
+  - **Imágenes PNG o JPG:** una por página, a 72, 150 o 300 ppp. Si son varias, se descargan en un ZIP.
+  - **Texto (.txt):** el texto línea por línea.
+  - Lo escrito en el formulario y las anotaciones salen en lo exportado. Se puede exportar todo, la página actual o las páginas elegidas. Si las páginas son un escaneo sin texto, Pliego lo avisa y sugiere reconocerlo primero.
+- **Fotos como páginas:** abre o suelta fotos JPG, PNG, WebP, GIF o BMP, solas o junto a PDF. Cada una se vuelve una página de sus mismas proporciones, derecha aunque el móvil la haya guardado girada. Una foto de un documento se puede pasar por **Reconocer texto**.
+
 ## Fase 3: editar el texto del PDF
 
 Con **Editar texto del PDF** (`E`) cada línea o párrafo de la página se marca suavemente. Pulsa uno para cambiarlo:
@@ -139,7 +149,7 @@ npm run check
 
 Corre todo en orden: tipos, lint, pruebas unitarias, compilación y pruebas en el navegador. Cada parte también se puede correr sola:
 
-- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades. Y el formulario: formatos, cálculos, campos obligatorios, el diseño de campos, los campos escritos en el PDF con sus scripts de Acrobat, los datos en FDF, XFDF, CSV y JSON, y la detección de campos.
+- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades. Y el formulario: formatos, cálculos, campos obligatorios, el diseño de campos, los campos escritos en el PDF con sus scripts de Acrobat, los datos en FDF, XFDF, CSV y JSON, y la detección de campos. Y la conversión: la reducción de imágenes según el tamaño con que se dibujan, las imágenes repetidas, los párrafos, columnas, colores y fotos que pasan a Word y a texto, y las fotos que se abren como páginas.
 - **`npm run test:e2e`**: pruebas en Chromium con Playwright (`tests/e2e`), sobre la app compilada. Abren PDF reales de `tests/fixtures`, hacen lo que haría una persona y revisan el archivo descargado. También prueban el uso sin conexión, el aviso de versión nueva, la accesibilidad con axe, el teclado, varios anchos de pantalla y un teléfono (Pixel 7). Una prueba falla si aparece cualquier error en la consola.
 - **`npm run lint`** y **`npm run typecheck`**.
 

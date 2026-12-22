@@ -38,6 +38,7 @@ import type { Signer } from "../security/signature";
 import { cutLines, dropFields, dropUnreachable, redactPage, replaceWithPicture, touchesAny, type Raster } from "../security/redact";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import { calcOrder, writeFields, type FieldPlace } from "../forms/write";
+import { optimize, type Codec, type OptimizeReport } from "../convert/optimize";
 import { EMPTY_FORM, keyName, keySpace } from "../forms/model";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
@@ -55,6 +56,8 @@ export type BuildResult = {
   redacted?: { pages: number; glyphs: number; pictures: number; dropped: number };
   /** Signatures the file had, left out because they no longer stand for it. */
   signaturesDropped?: number;
+  /** What making the file lighter took off, when it was asked for. */
+  optimized?: OptimizeReport;
 };
 
 /** A digital signature, the last thing done to the file. */
@@ -104,6 +107,8 @@ export type DocOptions = {
   /** Draws a page as a picture with the areas blacked out, for redactions over images (browser only). */
   rasterize?: (docId: string, index: number, areas: Box[]) => Promise<Raster | null>;
   sign?: SignRequest;
+  /** Redraws pictures smaller (browser only): without it, only the rest of the file is made lighter. */
+  codec?: Codec;
 };
 
 /** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
@@ -290,7 +295,9 @@ export async function buildPdf(
   if (sign && sig) sig.addSignatureField(out, { signer: sign.signer, reason: sign.reason, location: sign.location, widget: signWidget, date: signDate });
   await out.flush();
   dropUnreachable(out);
+  const optimized = settings.optimize ? await optimize(out, settings.optimize, docOptions.codec ?? (async () => null)) : undefined;
   const result = {
+    ...(optimized ? { optimized } : {}),
     fontFallback,
     flattenFailed,
     ...(redacted.pages ? { redacted } : {}),

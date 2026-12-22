@@ -117,12 +117,26 @@ function NumberField({
   );
 }
 
-type Scope = "page" | "selected" | "all";
+export type Scope = "page" | "selected" | "all";
 
-function ScopeChoice({ scope, onScope, current, selected, total }: { scope: Scope; onScope: (s: Scope) => void; current: number; selected: number; total: number }) {
+export function ScopeChoice({
+  scope,
+  onScope,
+  current,
+  selected,
+  total,
+  legend = "Aplicar a",
+}: {
+  scope: Scope;
+  onScope: (s: Scope) => void;
+  current: number;
+  selected: number;
+  total: number;
+  legend?: string;
+}) {
   return (
     <fieldset className="f-choice">
-      <legend className="f-label">Aplicar a</legend>
+      <legend className="f-label">{legend}</legend>
       <label>
         <input type="radio" name="scope" checked={scope === "page"} onChange={() => onScope("page")} /> Esta página ({current + 1})
       </label>

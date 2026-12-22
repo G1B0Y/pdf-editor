@@ -7,7 +7,7 @@ import { buildPdf, downloadBytes, RedactionError, stripExt, type SignRequest } f
 import { rasterizeRedacted } from "./security/raster";
 import { loadWritable } from "./lib/decrypt";
 import { modKey } from "./lib/presence";
-import { pagesLabel } from "./lib/format";
+import { fileSize, pagesLabel } from "./lib/format";
 import { CropMarks, Welcome } from "./components/Welcome";
 import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
@@ -31,7 +31,7 @@ import { CropDialog, HeaderDialog, PropertiesDialog, SplitDialog, WatermarkDialo
 import { partName, type Part } from "./pages/split";
 import type { MenuItem } from "./components/Menu";
 import { zipSync } from "fflate";
-import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser } from "lucide-react";
+import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
 import { SecurityDialog } from "./security/SecurityDialog";
 import { HiddenDataDialog } from "./security/HiddenDataDialog";
 import { addFindings, hasSignatures, inspectPage, NO_FINDINGS, type Findings } from "./security/sanitize";
@@ -48,6 +48,11 @@ import { adopt, duplicateField, moveField, removeField, reorderField, updateFiel
 import { DesignBar, FIELD_KEYS, FieldPalette } from "./forms/DesignBars";
 import { FieldPanel } from "./forms/FieldPanel";
 import { DataDialog } from "./forms/DataDialog";
+import { OptimizeDialog } from "./convert/OptimizeDialog";
+import { imageFileToPdf, isImageFile } from "./convert/images";
+import { ConvertDialog, type ConvertRequest } from "./convert/ConvertDialog";
+import { canvasCodec } from "./convert/codec";
+import { LEVELS, type OptimizeLevel } from "./convert/optimize";
 import { DATA_FORMATS, DataError, applyData, clearedValues, dataBytes, formEntries, readData, writeData, type DataFormat } from "./forms/data";
 import { nudge, type DesignControl } from "./forms/DesignLayer";
 import { pageGlyphs } from "./annotations/highlightText";
@@ -177,7 +182,7 @@ export default function App() {
     });
   }, []);
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -186,6 +191,7 @@ export default function App() {
   /** What the document hides, read when the Datos ocultos dialog opens. */
   const [findings, setFindings] = useState<Findings | null>(null);
   const [splitBusy, setSplitBusy] = useState<string | null>(null);
+  const [convertBusy, setConvertBusy] = useState<string | null>(null);
   /** The note whose text is written next in the comments panel. */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
   const [author, setAuthor] = useState(() => localStorage.getItem(AUTHOR_KEY) ?? "");
@@ -274,22 +280,38 @@ export default function App() {
     /** `at`: where in the document the pages go; at the end if not given. */
     async (list: FileList | File[], at?: number) => {
       const files = Array.from(list);
-      const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
-      const others = files.filter((f) => !pdfs.includes(f));
+      const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+      const usable = files.filter((f) => isPdf(f) || isImageFile(f));
+      const others = files.filter((f) => !usable.includes(f));
       if (others.length) {
         notify({
           tone: "error",
           message:
             others.length === 1
-              ? `«${others[0].name}» no es un PDF. Elige un archivo que termine en .pdf.`
-              : `${others.length} archivos no son PDF y se dejaron fuera. Elige archivos que terminen en .pdf.`,
+              ? `«${others[0].name}» no es un PDF ni una imagen. Elige un PDF o una foto en JPG, PNG, WebP, GIF o BMP.`
+              : `${others.length} archivos no son PDF ni imágenes y se dejaron fuera. Elige PDF o fotos en JPG, PNG, WebP, GIF o BMP.`,
         });
       }
-      if (!pdfs.length) return;
+      if (!usable.length) return;
 
       const opened: SourceDoc[] = [];
-      for (const file of pdfs) {
-        setBusy(`Abriendo ${file.name}…`);
+      for (const original of usable) {
+        setBusy(`Abriendo ${original.name}…`);
+        let file = original;
+        if (!isPdf(original)) {
+          // A picture becomes a page of its own proportions, then opens like any PDF.
+          try {
+            const pdf = await imageFileToPdf(original);
+            file = new File([pdf as BlobPart], original.name.replace(/\.[^.]+$/, "") + ".pdf", { type: "application/pdf" });
+          } catch (err) {
+            console.warn(err);
+            notify({
+              tone: "error",
+              message: `No se pudo leer la imagen «${original.name}». Puede estar dañada; prueba a guardarla de nuevo como JPG o PNG.`,
+            });
+            continue;
+          }
+        }
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
           let password: string | undefined;
@@ -413,12 +435,12 @@ export default function App() {
       setSaving(true);
       try {
         const ids = new Set(list.map((p) => p.id));
-        const { bytes, fontFallback, flattenFailed, redacted } = await buildPdf(
+        const { bytes, fontFallback, flattenFailed, redacted, optimized } = await buildPdf(
           list,
           docs,
           state.anns.filter((a) => ids.has(a.pageId)),
           { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
-          { settings: state.doc, rasterize, sign: sign?.request },
+          { settings: state.doc, rasterize, sign: sign?.request, codec: canvasCodec },
         );
         if (flattenFailed) {
           notify({
@@ -465,7 +487,11 @@ export default function App() {
           const gone = redacted
             ? `. Lo censurado se borró del archivo en ${redacted.pages === 1 ? "1 página" : `${redacted.pages} páginas`}.`
             : "";
-          notify({ message: `PDF descargado: ${name}${gone}` });
+          const lighter =
+            optimized && optimized.saved > 1024
+              ? `. Pesa ${fileSize(bytes.length)}, ${Math.round((optimized.saved / (bytes.length + optimized.saved)) * 100)} % menos.`
+              : "";
+          notify({ message: `PDF descargado: ${name}${gone}${lighter}` });
         }
       } catch (err) {
         console.error(err);
@@ -482,6 +508,21 @@ export default function App() {
   useEffect(() => {
     saveRef.current = save;
   }, [save]);
+
+  /** What the downloaded file would weigh with a level of reduction (no password: it adds next to nothing). */
+  const estimateSize = useCallback(
+    async (level: OptimizeLevel | null) => {
+      const { bytes } = await buildPdf(
+        pages,
+        docs,
+        state.anns,
+        { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
+        { settings: { ...state.doc, optimize: level, security: null }, rasterize, codec: canvasCodec },
+      );
+      return bytes.length;
+    },
+    [pages, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, flattenForm, rasterize],
+  );
 
   /* ---------- Page actions ---------- */
 
@@ -1418,6 +1459,53 @@ export default function App() {
     [docName, pages, docs, state.anns, state.fields, state.ocr, state.doc, flattenForm, notify, rasterize, formModel.computed],
   );
 
+  /** The pages as a Word document, pictures or text: built like the download, then converted. */
+  const convertTo = useCallback(
+    async (req: ConvertRequest) => {
+      const chosen = new Set(selected);
+      const list = req.scope === "page" ? pages.slice(curIndex, curIndex + 1) : req.scope === "selected" ? pages.filter((p) => chosen.has(p.id)) : pages;
+      if (!list.length) return;
+      const base = stripExt(docName) || "documento";
+      setConvertBusy("Preparando…");
+      try {
+        const ids = new Set(list.map((p) => p.id));
+        // Form answers are drawn into the pages: they are part of what the pages say.
+        const { bytes } = await buildPdf(
+          list,
+          docs,
+          state.anns.filter((a) => ids.has(a.pageId)),
+          { fields: { ...state.fields, ...formModel.computed }, flatten: true, ocr: state.ocr },
+          { settings: { ...state.doc, security: null, optimize: null }, rasterize },
+        );
+        const { convertPdf } = await import("./convert/convert");
+        const out = await convertPdf(bytes, req.target, {
+          base,
+          title: state.doc.meta.title || base,
+          dpi: req.dpi,
+          first: pages.indexOf(list[0]) + 1,
+          progress: (done, total) => setConvertBusy(total > 1 ? `Convirtiendo la página ${Math.min(done + 1, total)} de ${total}…` : "Convirtiendo…"),
+        });
+        if (out.empty) {
+          notify({
+            tone: "error",
+            message:
+              "Estas páginas no tienen texto que se pueda copiar. Si son un escaneo, usa Reconocer texto (OCR) y vuelve a exportar.",
+          });
+          return;
+        }
+        downloadBytes(out.bytes, out.name, out.type);
+        setDialog(null);
+        notify({ message: `Exportado: ${out.name}` });
+      } catch (err) {
+        console.error(err);
+        notify({ tone: "error", message: failMessage(err, "No se pudo exportar el documento.") });
+      } finally {
+        setConvertBusy(null);
+      }
+    },
+    [selected, pages, curIndex, docName, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, rasterize, notify],
+  );
+
   const inspectHidden = useCallback(async () => {
     setFindings(null);
     setDialog("hidden");
@@ -1530,6 +1618,13 @@ export default function App() {
     { label: "Dividir en varios PDF…", icon: <Scissors size={16} aria-hidden="true" />, run: () => setDialog("split"), disabled: pages.length < 2 },
     { label: "Propiedades del documento…", icon: <Info size={16} aria-hidden="true" />, run: () => setDialog("props") },
     {
+      label: state.doc.optimize ? "Tamaño del PDF…" : "Reducir tamaño…",
+      icon: <Shrink size={16} aria-hidden="true" />,
+      run: () => setDialog("optimize"),
+      separatorBefore: true,
+    },
+    { label: "Exportar como Word, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
+    {
       label: formFields ? "Editar el formulario" : "Crear un formulario",
       icon: <FormInput size={16} aria-hidden="true" />,
       run: startDesign,
@@ -1637,7 +1732,7 @@ export default function App() {
     <input
       ref={fileInput}
       type="file"
-      accept="application/pdf,.pdf"
+      accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif,image/bmp"
       multiple
       hidden
       onChange={(e) => {
@@ -1701,6 +1796,7 @@ export default function App() {
       <TopBar
         name={docName}
         locked={!!state.doc.security}
+        lighter={!!state.doc.optimize}
         pageCount={pages.length}
         dirty={dirty}
         view={view}
@@ -1996,6 +2092,15 @@ export default function App() {
         onClose={() => setDialog(null)}
         onSplit={splitDoc}
       />
+      <ConvertDialog
+        open={dialog === "convert"}
+        current={curIndex}
+        selected={selected.length}
+        total={pages.length}
+        busy={convertBusy}
+        onClose={() => setDialog(null)}
+        onConvert={convertTo}
+      />
       <PropertiesDialog
         open={dialog === "props"}
         meta={state.doc.meta}
@@ -2045,6 +2150,21 @@ export default function App() {
               : security.userPassword
                 ? "Listo: el PDF pedirá la contraseña al abrirlo."
                 : "Listo: el PDF se descarga con los límites elegidos.",
+          });
+        }}
+      />
+      <OptimizeDialog
+        open={dialog === "optimize"}
+        value={state.doc.optimize}
+        estimate={estimateSize}
+        onClose={() => setDialog(null)}
+        onApply={(optimize) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { optimize } });
+          notify({
+            message: optimize
+              ? `Listo: el PDF se descarga con reducción ${LEVELS[optimize].label.toLowerCase()}.`
+              : "El PDF se descarga sin reducir.",
           });
         }}
       />

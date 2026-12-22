@@ -3455,3 +3455,15 @@ select.fm-input:not([multiple]) {
 .data-formats legend {
   margin-top: 12px;
 }
+
+/* Reducing the file: the weight of each choice, quieter than its name. */
+.opt-size {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--graphite);
+  font-variant-numeric: tabular-nums;
+}
+.opt-size[data-busy] {
+  color: var(--muted, var(--graphite));
+  font-style: italic;
+}

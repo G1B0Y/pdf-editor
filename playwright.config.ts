@@ -20,6 +20,9 @@ export default defineConfig({
     locale: "es-PE",
     // The service worker is tested on its own (pwa.spec.ts); elsewhere it would only cache stale builds.
     serviceWorkers: "block",
+    // Files are saved under names with accents ("(página 1).png"): the browser needs a UTF-8 locale
+    // to keep them, which a bare Linux container does not set.
+    launchOptions: { env: { ...process.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } },
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, grepInvert: /@mobile/ },
