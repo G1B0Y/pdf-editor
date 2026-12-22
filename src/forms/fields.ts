@@ -1,4 +1,17 @@
-import { PDFButton, PDFSignature } from "pdf-lib";
+import {
+  PDFButton,
+  PDFDict,
+  PDFDropdown,
+  PDFHexString,
+  PDFName,
+  PDFRawStream,
+  PDFSignature,
+  PDFString,
+  PDFTextField,
+  decodePDFRawStream,
+  type PDFObject,
+} from "pdf-lib";
+import { parseCalc, parseFormat, type FieldExtra } from "./model";
 import type { SourceDoc } from "../store";
 import { hasForm } from "./fill";
 import { fitFontSize } from "./size";
@@ -180,4 +193,54 @@ export function formInfo(doc: SourceDoc): Promise<FormInfo | null> {
 /** The size text takes in a field on screen; see fitFontSize. */
 export function fieldFontSize(w: Widget) {
   return fitFontSize(w.fontSize, (w.turn % 180 ? w.box.w : w.box.h) - 2, w.multiline);
+}
+
+const extraCache = new Map<string, Promise<Map<string, FieldExtra>>>();
+
+function jsText(obj: PDFObject | undefined): string {
+  if (obj instanceof PDFDict) return jsText(obj.lookup(PDFName.of("JS")));
+  if (obj instanceof PDFString || obj instanceof PDFHexString) return obj.decodeText();
+  if (obj instanceof PDFRawStream) {
+    try {
+      return new TextDecoder("latin1").decode(decodePDFRawStream(obj).decode());
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+/**
+ * What pdf.js leaves out about each field of a file, by name: its tooltip, whether it is required,
+ * and the format and calculation its scripts set up (Acrobat's AFNumber_Format, AFSimple_Calculate…).
+ */
+export function fieldExtras(doc: SourceDoc): Promise<Map<string, FieldExtra>> {
+  let p = extraCache.get(doc.id);
+  if (!p) {
+    p = doc.lib
+      .then((pdf) => {
+        const map = new Map<string, FieldExtra>();
+        if (!hasForm(pdf)) return map;
+        for (const f of pdf.getForm().getFields()) {
+          const dict = f.acroField.dict;
+          const tu = dict.lookup(PDFName.of("TU"));
+          // Scripts sit on the field, or on its only widget when the two are one dictionary.
+          const aa = [dict, ...f.acroField.getWidgets().map((w) => w.dict)]
+            .map((d) => d.lookup(PDFName.of("AA")))
+            .find((x): x is PDFDict => x instanceof PDFDict);
+          const script = (k: string) => (aa ? jsText(aa.lookup(PDFName.of(k))) : "");
+          map.set(f.getName(), {
+            tooltip: tu instanceof PDFString || tu instanceof PDFHexString ? tu.decodeText() : "",
+            required: f.isRequired(),
+            editable: f instanceof PDFDropdown && f.isEditable(),
+            format: f instanceof PDFTextField ? parseFormat({ F: script("F"), V: script("V") }) : null,
+            calc: f instanceof PDFTextField ? parseCalc(script("C")) : null,
+          });
+        }
+        return map;
+      })
+      .catch(() => new Map<string, FieldExtra>());
+    extraCache.set(doc.id, p);
+  }
+  return p;
 }

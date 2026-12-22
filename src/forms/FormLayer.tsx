@@ -1,40 +1,36 @@
 import { useEffect, useRef, useState } from "react";
 import { PenLine } from "lucide-react";
-import type { Fields, SourceDoc } from "../store";
+import type { Fields } from "../store";
 import type { Ann, Box } from "../annotations/types";
 import { bbox } from "../annotations/geometry";
-import { fieldFontSize, fieldKey, pageWidgets, type FieldValue, type Widget } from "./fields";
+import { fieldFontSize, type FieldValue } from "./fields";
+import { checkValue, editText, formatValue, normalize, type FieldDef } from "./model";
 
 type Props = {
-  doc: SourceDoc;
-  index: number;
+  /** The fields of this page. */
+  fields: FieldDef[];
   /** Page size in points as its own /Rotate shows it. */
   W: number;
   H: number;
   scale: number;
   rotation: number;
   values: Fields;
+  /** Values worked out by calculated fields. */
+  computed?: Record<string, string>;
   /** Absent in thumbnails: the values are only shown. */
   onChange?: (key: string, value: FieldValue) => void;
   /** Fields take clicks only with the selection tool. */
   active?: boolean;
   highlight?: boolean;
+  /** Fields a download found missing or wrong: they are marked until filled. */
+  flagged?: Set<string>;
   onSign?: (box: Box) => void;
   /** The page's annotations: a signature drawn in a signature field marks it as signed. */
   anns?: Ann[];
 };
 
-export function FormLayer({ doc, index, W, H, scale, rotation, values, onChange, active = false, highlight = true, onSign, anns }: Props) {
-  const [widgets, setWidgets] = useState<Widget[]>([]);
-  useEffect(() => {
-    let live = true;
-    pageWidgets(doc, index).then((w) => live && setWidgets(w));
-    return () => {
-      live = false;
-    };
-  }, [doc, index]);
-
-  if (!widgets.length) return null;
+export function FormLayer({ fields, W, H, scale, rotation, values, computed, onChange, active = false, highlight = true, flagged, onSign, anns }: Props) {
+  if (!fields.length) return null;
   const transform = `translate(-50%, -50%) rotate(${rotation}deg) scale(${scale})`;
   const interactive = !!onChange;
 
@@ -45,10 +41,11 @@ export function FormLayer({ doc, index, W, H, scale, rotation, values, onChange,
       data-highlight={interactive && highlight}
       style={{ width: W, height: H, transform }}
     >
-      {widgets.map((w) => {
+      {fields.map((w) => {
         if (w.kind === "signature" && anns?.some((a) => a.kind === "ink" && inside(bbox(a), w.box))) return null;
-        const key = fieldKey(doc.id, w.name);
-        const value = key in values ? values[key] : w.initial;
+        const key = w.key;
+        const calculated = !!computed && key in computed;
+        const value = calculated ? computed[key] : key in values ? values[key] : w.initial;
         const turned = w.turn % 180 !== 0;
         // The control is laid out upright, then turned into the box.
         const style: React.CSSProperties = {
@@ -61,10 +58,28 @@ export function FormLayer({ doc, index, W, H, scale, rotation, values, onChange,
           ...(w.border ? { border: `${w.border.width}px solid ${w.border.color}` } : {}),
           ...(w.background ? { backgroundColor: w.background } : {}),
         };
+        const wrong = w.kind === "text" && typeof value === "string" ? checkValue(w.format, value) : null;
+        const missing = !!flagged?.has(key) && (value === "" || value === false || (Array.isArray(value) && !value.length));
         return (
-          <div key={w.id} className="fm" data-kind={w.kind} style={style}>
+          <div
+            key={w.id}
+            className="fm"
+            data-kind={w.kind}
+            data-required={w.required || undefined}
+            data-invalid={interactive && (!!wrong || missing) ? true : undefined}
+            data-field={key}
+            style={style}
+          >
             {interactive ? (
-              <Control w={w} fieldId={key} value={value} onChange={(v) => onChange!(key, v)} disabled={!active} onSign={onSign} />
+              <Control
+                w={w}
+                value={value}
+                onChange={(v) => onChange!(key, v)}
+                disabled={!active}
+                calculated={calculated}
+                problem={wrong ?? (missing ? "Este campo es obligatorio." : null)}
+                onSign={onSign}
+              />
             ) : (
               <StaticValue w={w} value={value} />
             )}
@@ -75,36 +90,55 @@ export function FormLayer({ doc, index, W, H, scale, rotation, values, onChange,
   );
 }
 
-function textStyle(w: Widget): React.CSSProperties {
+function textStyle(w: FieldDef): React.CSSProperties {
   return { fontSize: fieldFontSize(w), color: w.color, textAlign: w.align };
 }
 
 function Control({
   w,
-  fieldId,
   value,
   onChange,
   disabled,
+  calculated,
+  problem,
   onSign,
 }: {
-  w: Widget;
-  fieldId: string;
+  w: FieldDef;
   value: FieldValue;
   onChange: (v: FieldValue) => void;
   disabled: boolean;
+  calculated: boolean;
+  problem: string | null;
   onSign?: (box: Box) => void;
 }) {
-  const label = w.name.split(".").pop() ?? w.name;
+  const label = w.tooltip.trim() || (w.name.split(".").pop() ?? w.name);
+  const fieldId = w.key;
   const tab = disabled ? -1 : undefined;
+  const common = {
+    "aria-required": w.required || undefined,
+    "aria-invalid": problem ? true : undefined,
+    title: problem ?? (w.tooltip || undefined),
+  };
   switch (w.kind) {
     case "text":
-      return <TextControl w={w} label={label} value={String(value ?? "")} onChange={onChange} tabIndex={tab} />;
+      return (
+        <TextControl
+          w={w}
+          label={label}
+          value={String(value ?? "")}
+          onChange={onChange}
+          tabIndex={tab}
+          readOnly={w.readOnly || calculated}
+          extra={common}
+        />
+      );
     case "checkbox":
       return (
         <input
           type="checkbox"
           className="fm-check"
           aria-label={label}
+          {...common}
           checked={value === true}
           disabled={w.readOnly}
           tabIndex={tab}
@@ -118,6 +152,7 @@ function Control({
           className="fm-radio"
           name={fieldId}
           aria-label={`${label}: ${w.onValue}`}
+          {...common}
           checked={value === w.onValue}
           disabled={w.readOnly}
           tabIndex={tab}
@@ -131,6 +166,7 @@ function Control({
         <select
           className="fm-input"
           aria-label={label}
+          {...common}
           value={String(value ?? "")}
           disabled={w.readOnly}
           tabIndex={tab}
@@ -150,6 +186,7 @@ function Control({
         <select
           className="fm-input fm-list"
           aria-label={label}
+          {...common}
           multiple={w.multiSelect}
           size={Math.max(2, w.options.length)}
           value={w.multiSelect ? (value as string[]) : ((value as string[])[0] ?? "")}
@@ -182,15 +219,21 @@ function TextControl({
   value,
   onChange,
   tabIndex,
+  readOnly,
+  extra,
 }: {
-  w: Widget;
+  w: FieldDef;
   label: string;
   value: string;
   onChange: (v: string) => void;
   tabIndex?: number;
+  readOnly: boolean;
+  extra: Record<string, unknown>;
 }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // Formatted while it rests (1,234.50), as typed while it is edited (1234.5).
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(() => editText(w.format, value));
+  useEffect(() => setDraft(editText(w.format, value)), [value, w.format]);
   // Escape blurs the field to leave it; that blur must not save the text being thrown away.
   const discarding = useRef(false);
   const commit = () => {
@@ -198,13 +241,18 @@ function TextControl({
       discarding.current = false;
       return;
     }
-    if (draft !== value) onChange(draft);
+    const next = normalize(w.format, draft);
+    if (next !== value) onChange(next);
+    else setDraft(editText(w.format, value));
   };
   const common = {
+    ...extra,
     className: "fm-input",
     "aria-label": label,
-    value: draft,
-    readOnly: w.readOnly,
+    value: focused && !readOnly ? draft : formatValue(w.format, value),
+    readOnly,
+    inputMode: w.format?.type === "number" || w.format?.type === "percent" ? ("decimal" as const) : w.format?.type === "phone" ? ("tel" as const) : w.format?.type === "email" ? ("email" as const) : undefined,
+    placeholder: w.format?.type === "date" ? w.format.pattern.replace("yyyy", "aaaa") : undefined,
     maxLength: w.maxLen > 0 ? w.maxLen : undefined,
     spellCheck: true,
     tabIndex,
@@ -214,7 +262,11 @@ function TextControl({
         ? { letterSpacing: `calc(${(w.turn % 180 ? w.box.h : w.box.w) / w.maxLen}px - 0.6em)`, paddingLeft: "0.2em" }
         : {}),
     },
-    onBlur: commit,
+    onFocus: () => setFocused(true),
+    onBlur: () => {
+      setFocused(false);
+      commit();
+    },
   };
   return w.multiline ? (
     <textarea
@@ -250,7 +302,7 @@ function TextControl({
 
 // Filled values are part of the page picture (they also show inside the page thumbnails,
 // whose names are just "Página N"), so they are drawn as generated content, not text.
-function StaticValue({ w, value }: { w: Widget; value: FieldValue }) {
+function StaticValue({ w, value }: { w: FieldDef; value: FieldValue }) {
   switch (w.kind) {
     case "checkbox":
     case "radio": {
@@ -271,7 +323,7 @@ function StaticValue({ w, value }: { w: Widget; value: FieldValue }) {
         ? value.map((v) => w.options.find((o) => o.value === v)?.label ?? v).join(", ")
         : w.kind === "combo"
           ? (w.options.find((o) => o.value === value)?.label ?? String(value))
-          : String(value);
+          : formatValue(w.format, String(value));
       return text ? (
         <span className="fm-static" data-multiline={w.multiline} data-text={text} style={textStyle(w)} />
       ) : null;

@@ -17,6 +17,8 @@ import { fitFontSize } from "./size";
 import { loadWritable } from "../lib/decrypt";
 import type { Fields, SourceDoc } from "../store";
 import { builtinFile, fontUrl } from "../annotations/fonts";
+import { formatValue, parseFormat } from "./model";
+import { drawAppearances } from "./write";
 
 const SEP = "\u0000";
 
@@ -33,12 +35,12 @@ export type FilledSource = { pdf: PDFDocument; flattened: boolean; flattenFailed
  * The document pages are copied from: the file as opened when its form is untouched,
  * otherwise a fresh copy with the values written in (and the fields fixed into the page if asked).
  */
-export async function filledSource(doc: SourceDoc, fields: Fields, flatten: boolean): Promise<FilledSource> {
+export async function filledSource(doc: SourceDoc, fields: Fields, flatten: boolean, drop: string[] = []): Promise<FilledSource> {
   const base = await doc.lib;
   const own = Object.entries(fields).filter(([k]) => k.startsWith(doc.id + SEP));
-  if (!hasForm(base) || (!own.length && !flatten)) return { pdf: base, flattened: false, flattenFailed: false };
+  if (!hasForm(base) || (!own.length && !flatten && !drop.length)) return { pdf: base, flattened: false, flattenFailed: false };
 
-  const pdf = await fill(doc, own);
+  const pdf = await fill(doc, own, drop);
   if (!flatten) return { pdf, flattened: false, flattenFailed: false };
   const form = pdf.getForm();
   try {
@@ -58,14 +60,19 @@ export async function filledSource(doc: SourceDoc, fields: Fields, flatten: bool
   } catch (err) {
     console.warn("Pliego: the form could not be flattened", err);
     // A half-flattened file is worse than an editable one: start again without flattening.
-    return { pdf: await fill(doc, own), flattened: false, flattenFailed: true };
+    return { pdf: await fill(doc, own, drop), flattened: false, flattenFailed: true };
   }
 }
 
-async function fill(doc: SourceDoc, own: [string, unknown][]) {
+async function fill(doc: SourceDoc, own: [string, unknown][], drop: string[] = []) {
   const pdf = await loadWritable(doc.bytes, doc.password);
   pdf.registerFontkit(fontkit);
   const form = pdf.getForm();
+  // Fields redesigned in Pliego leave: the new ones are written in their place.
+  for (const name of drop) {
+    const field = form.getFieldMaybe(name);
+    if (field) form.removeField(field);
+  }
   for (const [key, value] of own) {
     const field = form.getFieldMaybe(key.slice(key.indexOf(SEP) + 1));
     if (!field) continue;
@@ -103,7 +110,31 @@ async function fill(doc: SourceDoc, own: [string, unknown][]) {
     const bytes = new Uint8Array(await (await fetch(fontUrl(builtinFile("sans", false, false)))).arrayBuffer());
     form.updateFieldAppearances(await pdf.embedFont(bytes));
   }
+  // Numbers, money and percentages are drawn as the field's format shows them (1,234.50), kept plain.
+  const shown = [];
+  const set = new Set(own.map(([k]) => k.slice(k.indexOf(SEP) + 1)));
+  for (const field of form.getFields()) {
+    if (!(field instanceof PDFTextField) || !set.has(field.getName())) continue;
+    const format = formatOf(field);
+    const raw = field.getText() ?? "";
+    const text = formatValue(format, raw);
+    if (format && raw && text !== raw) shown.push({ field, raw, shown: text });
+  }
+  if (shown.length) await drawAppearances(pdf, shown.map((s) => s.field), shown);
   return pdf;
+}
+
+function formatOf(field: PDFTextField) {
+  const aa = [field.acroField.dict, ...field.acroField.getWidgets().map((w) => w.dict)]
+    .map((d) => d.lookup(PDFName.of("AA")))
+    .find((x): x is PDFDict => x instanceof PDFDict);
+  if (!aa) return null;
+  const text = (k: string) => {
+    const a = aa.lookup(PDFName.of(k));
+    const js = a instanceof PDFDict ? a.lookup(PDFName.of("JS")) : undefined;
+    return js instanceof PDFString || js instanceof PDFHexString ? js.decodeText() : "";
+  };
+  return parseFormat({ F: text("F"), V: text("V") });
 }
 
 /** Mirrors fieldFontSize: the DA size when it fits, 11 pt for paragraphs, a size that fits the line otherwise. */

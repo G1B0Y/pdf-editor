@@ -3,6 +3,7 @@ import type { PDFDocument } from "pdf-lib";
 import type { PageSize } from "./lib/pdf";
 import type { Ann } from "./annotations/types";
 import type { FieldValue } from "./forms/fields";
+import type { FormDesign } from "./forms/model";
 import type { TextLine } from "./textedit/lines";
 import { EMPTY_SETTINGS, type Bookmark, type Crop, type DocSettings, type Meta, type SourceBookmark } from "./pages/types";
 
@@ -106,6 +107,10 @@ export type Action =
   | { type: "removeAnn"; id: string }
   | { type: "selectAnn"; id: string | null }
   | { type: "setField"; key: string; value: FieldValue }
+  /** Several values as one step (imported data, a cleared form). */
+  | { type: "setFields"; values: Fields }
+  /** The designed fields, and values that move with them (a renamed field keeps its answer), as one step. */
+  | { type: "setForm"; form: FormDesign; values?: Fields }
   | { type: "setOcr"; entries: Ocr }
   | { type: "close" };
 
@@ -294,6 +299,16 @@ export function reducer(state: State, action: Action): State {
       const before = state.fields[action.key];
       if (JSON.stringify(before) === JSON.stringify(action.value)) return state;
       return commit(state, state.pages, { fields: { ...state.fields, [action.key]: action.value } });
+    }
+    case "setFields": {
+      const changed = Object.entries(action.values).filter(([k, v]) => JSON.stringify(state.fields[k]) !== JSON.stringify(v));
+      if (!changed.length) return state;
+      return commit(state, state.pages, { fields: { ...state.fields, ...Object.fromEntries(changed) } });
+    }
+    case "setForm": {
+      const fields = action.values ? { ...state.fields, ...action.values } : state.fields;
+      if (JSON.stringify(action.form) === JSON.stringify(state.doc.form) && fields === state.fields) return state;
+      return commit(state, state.pages, { doc: { ...state.doc, form: action.form }, fields });
     }
     case "setOcr":
       if (!Object.keys(action.entries).length) return state;

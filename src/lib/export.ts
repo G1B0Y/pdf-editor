@@ -37,6 +37,8 @@ import { encryptDocument } from "../security/encrypt";
 import type { Signer } from "../security/signature";
 import { cutLines, dropFields, dropUnreachable, redactPage, replaceWithPicture, touchesAny, type Raster } from "../security/redact";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
+import { calcOrder, writeFields, type FieldPlace } from "../forms/write";
+import { EMPTY_FORM, keyName, keySpace } from "../forms/model";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
 import { displaySize } from "./pdf";
@@ -113,6 +115,7 @@ export async function buildPdf(
   docOptions: DocOptions = { settings: EMPTY_SETTINGS },
 ): Promise<BuildResult> {
   const settings = docOptions.settings ?? EMPTY_SETTINGS;
+  const design = settings.form ?? EMPTY_FORM;
   const out = await PDFDocument.create();
   out.registerFontkit(fontkit);
   const fonts = new Map<string, PDFFont>();
@@ -157,7 +160,8 @@ export async function buildPdf(
   let flattenFailed = false;
   const copies = new Map<string, PDFPage[]>();
   for (const docId of new Set(pages.map((p) => p.docId))) {
-    const filled = await filledSource(docs[docId], form.fields, form.flatten);
+    const drop = design.replaced.filter((k) => keySpace(k) === docId).map(keyName);
+    const filled = await filledSource(docs[docId], form.fields, form.flatten, drop);
     if (filled.flattenFailed) flattenFailed = true;
     sources.set(docId, filled.pdf);
     const indices = pages.filter((p) => p.docId === docId).map((p) => p.index);
@@ -172,6 +176,9 @@ export async function buildPdf(
   const signDate = sign?.date ?? new Date();
   let signWidget: { page: PDFPage; rect: [number, number, number, number] } | undefined;
   const pageRefs = new Map<string, PDFRef>();
+  /** Where designed form fields go on each page, and the redacted areas they must stay out of. */
+  const places = new Map<string, FieldPlace>();
+  const redactAreas = new Map<string, Box[]>();
   const first = pages[0] && docs[pages[0].docId];
   const fileName = first ? stripExt(first.name) : "";
   const date = docOptions.date ?? todayLabel();
@@ -242,6 +249,8 @@ export async function buildPdf(
       const covers = takeOutReplaced(copy, list, size.rotate);
       await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage, getOcrFont }, covers, hidden);
     }
+    places.set(ref.id, { page: copy, matrix: spaceMatrix(copy, size.rotate), height: displaySize(size, 0).height, rotate: size.rotate });
+    if (areas.length) redactAreas.set(ref.id, areas);
     // Cropping last: annotations are placed on the whole page.
     if (ref.crop) applyCrop(copy, size.rotate, ref.crop, displaySize(size, 0).height);
     const facts = settings.header ? pageFacts(settings.header, i, pages.length, date, fileName) : null;
@@ -256,6 +265,10 @@ export async function buildPdf(
 
   dropFields(out, fieldsGone);
   if (!form.flatten || flattenFailed) rebuildForm(out, [...sources.values()].filter(hasForm));
+  // Fields designed in Pliego; any under a redaction leaves with what it covered.
+  const defs = design.defs.filter((d) => !touchesAny(d.box, redactAreas.get(d.pageId) ?? []));
+  if (defs.length) await writeFields(out, defs, places, form.fields, { flatten: form.flatten && !flattenFailed });
+  else calcOrder(out);
 
   const meta = settings.meta;
   const title = meta.title.trim() || (settings.cleanup?.meta ? "" : fileName);

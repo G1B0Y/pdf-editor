@@ -31,7 +31,7 @@ import { CropDialog, HeaderDialog, PropertiesDialog, SplitDialog, WatermarkDialo
 import { partName, type Part } from "./pages/split";
 import type { MenuItem } from "./components/Menu";
 import { zipSync } from "fflate";
-import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck } from "lucide-react";
+import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser } from "lucide-react";
 import { SecurityDialog } from "./security/SecurityDialog";
 import { HiddenDataDialog } from "./security/HiddenDataDialog";
 import { addFindings, hasSignatures, inspectPage, NO_FINDINGS, type Findings } from "./security/sanitize";
@@ -41,7 +41,16 @@ import type { SignatureCheck, Signer } from "./security/signature";
 import { SignatureDialog, type SavedSignature } from "./annotations/SignatureDialog";
 import { FormBar } from "./forms/FormBar";
 import { FormValues } from "./forms/context";
-import { formInfo, type FieldValue } from "./forms/fields";
+import type { FieldValue } from "./forms/fields";
+import { useFormModel } from "./forms/useFormModel";
+import { designKey, formProblems, newField, uniqueFields, uniqueName, type FieldDef, type FieldTool } from "./forms/model";
+import { adopt, duplicateField, moveField, removeField, reorderField, updateField, type Change } from "./forms/design";
+import { DesignBar, FIELD_KEYS, FieldPalette } from "./forms/DesignBars";
+import { FieldPanel } from "./forms/FieldPanel";
+import { DataDialog } from "./forms/DataDialog";
+import { DATA_FORMATS, DataError, applyData, clearedValues, dataBytes, formEntries, readData, writeData, type DataFormat } from "./forms/data";
+import { nudge, type DesignControl } from "./forms/DesignLayer";
+import { pageGlyphs } from "./annotations/highlightText";
 import type { FormControl } from "./components/Desk";
 import type { Box } from "./annotations/types";
 import { EMPTY_META } from "./pages/types";
@@ -119,6 +128,9 @@ function failMessage(err: unknown, what: string) {
   return `${what} Vuelve a intentarlo; tus cambios siguen aquí.`;
 }
 
+/** Phones and narrow windows, where side panels become sheets over the page. */
+const narrowScreen = () => window.matchMedia("(max-width: 860px)").matches;
+
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [view, setView] = useState<View>("read");
@@ -139,7 +151,6 @@ export default function App() {
   const [showSignature, setShowSignature] = useState(false);
   /** A signature field that asked for a signature: it goes there instead of the middle of the page. */
   const [sigTarget, setSigTarget] = useState<{ pageId: string; box: Box } | null>(null);
-  const [formFields, setFormFields] = useState(0);
   const [highlightFields, setHighlightFields] = useState(true);
   /** Whether the page being read is a scan without text, for the edit-text bar. */
   const [currentScanned, setCurrentScanned] = useState(false);
@@ -166,7 +177,7 @@ export default function App() {
     });
   }, []);
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -184,6 +195,7 @@ export default function App() {
   const [currentHit, setCurrentHit] = useState(-1);
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
+  const dataInput = useRef<HTMLInputElement>(null);
   const desk = useRef<DeskHandle>(null);
   const toastSeq = useRef(0);
   const savingRef = useRef(false);
@@ -207,6 +219,27 @@ export default function App() {
     return m;
   }, [state.anns]);
   const selectedAnn = state.annSel ? (state.anns.find((a) => a.id === state.annSel) ?? null) : null;
+
+  /* ---------- Form ---------- */
+
+  const formModel = useFormModel(docs, pages, state.doc.form, state.fields);
+  const formFields = useMemo(() => uniqueFields(formModel.all).filter((f) => f.kind !== "signature").length, [formModel.all]);
+  /** Designing the form: fields are boxes to place and set up. */
+  const [designing, setDesigning] = useState(false);
+  const [fieldTool, setFieldTool] = useState<FieldTool | "select">("select");
+  const [fieldSel, setFieldSel] = useState<string | null>(null);
+  const [showFieldPanel, setShowFieldPanel] = useState(true);
+  const [detecting, setDetecting] = useState(false);
+  /** Fields a download found missing or wrong, marked on the page until they are filled. */
+  const [flagged, setFlagged] = useState<Set<string>>(() => new Set());
+  const selectedField = fieldSel ? (formModel.all.find((f) => f.id === fieldSel) ?? null) : null;
+  const formRef = useRef({ form: state.doc.form, all: formModel.all, values: state.fields });
+  formRef.current = { form: state.doc.form, all: formModel.all, values: state.fields };
+  const applyForm = useCallback((c: Change) => dispatch({ type: "setForm", form: c.form, values: c.values }), []);
+  // A field an undo took away is no longer selected.
+  useEffect(() => {
+    if (fieldSel && !formModel.all.some((f) => f.id === fieldSel)) setFieldSel(null);
+  }, [fieldSel, formModel.all]);
 
   useEffect(() => {
     if (hasDoc && !fontsReady) loadBundledFonts().then(() => setFontsReady(true));
@@ -338,11 +371,44 @@ export default function App() {
     [docs],
   );
 
+  /** The latest save, for the offer to download anyway (made by save itself). */
+  const saveRef = useRef<(which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }, force?: boolean) => Promise<boolean>>(async () => false);
   const save = useCallback(
-    async (which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }): Promise<boolean> => {
+    async (which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }, force = false): Promise<boolean> => {
       const set = new Set(selected);
       const list = which === "all" ? pages : pages.filter((p) => set.has(p.id));
       if (!list.length || savingRef.current) return false;
+      // Required fields left empty and answers in the wrong form are pointed out before the file goes.
+      if (which === "all" && !force) {
+        const problems = formProblems(formModel.all, state.fields, formModel.computed);
+        if (problems.length) {
+          setFlagged(new Set(problems.map((p) => p.key)));
+          const missing = problems.filter((p) => p.reason === "required").length;
+          const wrong = problems.length - missing;
+          const parts = [
+            missing ? (missing === 1 ? "1 campo obligatorio está vacío" : `${missing} campos obligatorios están vacíos`) : "",
+            wrong ? (wrong === 1 ? "1 campo no tiene el formato pedido" : `${wrong} campos no tienen el formato pedido`) : "",
+          ].filter(Boolean);
+          const first = problems[0];
+          desk.current?.scrollTo(first.pageId);
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              // Keys hold a NUL separator, which selectors cannot match: compare the attribute instead.
+              const box = [...document.querySelectorAll<HTMLElement>(".desk [data-field]")].find((e) => e.dataset.field === first.key);
+              const el = box?.querySelector<HTMLElement>("input, textarea, select");
+              el?.focus({ preventScroll: true });
+              el?.scrollIntoView({ block: "center" });
+            }),
+          );
+          notify({
+            tone: "error",
+            message: `${parts.join(" y ")}: «${first.name}»${problems.length > 1 ? " y otros" : ""}. Están marcados en rojo.`,
+            action: { label: "Descargar igual", run: () => void saveRef.current(which, sign, true) },
+            sticky: true,
+          });
+          return false;
+        }
+      }
       savingRef.current = true;
       setSaving(true);
       try {
@@ -351,7 +417,7 @@ export default function App() {
           list,
           docs,
           state.anns.filter((a) => ids.has(a.pageId)),
-          { fields: state.fields, flatten: flattenForm, ocr: state.ocr },
+          { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
           { settings: state.doc, rasterize, sign: sign?.request },
         );
         if (flattenFailed) {
@@ -378,7 +444,10 @@ export default function App() {
               ? `${base} (unido).pdf`
               : `${base} (editado).pdf`;
         downloadBytes(bytes, name);
-        if (which === "all") dispatch({ type: "saved" });
+        if (which === "all") {
+          dispatch({ type: "saved" });
+          setFlagged(new Set());
+        }
         if (sign) {
           const p12 = sign.p12;
           notify({
@@ -408,8 +477,11 @@ export default function App() {
       }
       return true;
     },
-    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm, rasterize],
+    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm, rasterize, formModel],
   );
+  useEffect(() => {
+    saveRef.current = save;
+  }, [save]);
 
   /* ---------- Page actions ---------- */
 
@@ -624,29 +696,221 @@ export default function App() {
   openFilesRef.current = openFiles;
   useEffect(() => onLaunchFiles((files) => openFilesRef.current(files)), []);
 
+
+
+  const designControl = useMemo<DesignControl | null>(
+    () =>
+      designing
+        ? {
+            tool: fieldTool,
+            selectedId: fieldSel,
+            onSelect: (id) => {
+              setFieldSel(id);
+              // On a phone the panel covers the lower page: it opens when a field is picked.
+              if (id && narrowScreen()) setShowFieldPanel(true);
+            },
+            onBox: (field, box) => {
+              const { form, all, values } = formRef.current;
+              applyForm(moveField(form, all, values, field.id, box));
+            },
+            onCreate: (pageId, t, box) => {
+              const { form, all, values } = formRef.current;
+              let c: Change = { form };
+              let group: FieldDef[] | undefined;
+              const base = all.find((f) => f.id === fieldSel);
+              if (t === "radio" && base?.kind === "radio") {
+                c = adopt(form, all, values, base.key);
+                const key = c.form.defs.find((d) => d.id === base.id)?.key;
+                group = c.form.defs.filter((d) => d.key === key);
+              }
+              const taken = new Set([...all.map((f) => f.name), ...c.form.defs.map((d) => d.name)]);
+              const def = newField(t, uid("w"), pageId, box, taken, group);
+              applyForm({ form: { ...c.form, defs: [...c.form.defs, def] }, values: c.values });
+              setFieldSel(def.id);
+              if (t !== "radio") setFieldTool("select");
+            },
+          }
+        : null,
+    [designing, fieldTool, fieldSel, applyForm],
+  );
+
+  const changeField = useCallback(
+    (id: string, patch: Partial<FieldDef>) => {
+      const { form, all, values } = formRef.current;
+      applyForm(updateField(form, all, values, id, patch));
+    },
+    [applyForm],
+  );
+  const deleteField = useCallback(
+    (id: string) => {
+      const { form, all, values } = formRef.current;
+      applyForm(removeField(form, all, values, id));
+      setFieldSel(null);
+    },
+    [applyForm],
+  );
+  const copyField = useCallback(
+    (id: string) => {
+      const { form, all, values } = formRef.current;
+      const c = duplicateField(form, all, values, id, uid("w"));
+      applyForm(c);
+      if (c.id) setFieldSel(c.id);
+    },
+    [applyForm],
+  );
+  const stepField = useCallback(
+    (id: string, dir: -1 | 1) => {
+      const { form, all, values } = formRef.current;
+      applyForm(reorderField(form, all, values, id, dir));
+    },
+    [applyForm],
+  );
+  const startDesign = useCallback(() => {
+    setView("read");
+    setTool("select");
+    dispatch({ type: "selectAnn", id: null });
+    setShowCommentsRaw(false);
+    setShowBookmarksRaw(false);
+    setFieldTool("select");
+    setFieldSel(null);
+    setShowFieldPanel(!narrowScreen());
+    setDesigning(true);
+  }, []);
+  const endDesign = useCallback(() => {
+    setDesigning(false);
+    setFieldSel(null);
+    setFieldTool("select");
+  }, []);
+  const goToField = useCallback((id: string) => {
+    setFieldSel(id);
+    const f = formRef.current.all.find((x) => x.id === id);
+    if (!f) return;
+    let tries = 0;
+    const show = () => {
+      const el = document.querySelector(`[data-def="${CSS.escape(id)}"]`);
+      if (el) el.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+      else if (++tries < 20) requestAnimationFrame(show);
+    };
+    requestAnimationFrame(show);
+  }, []);
+
+  /** Looks for lines, boxes and squares on every page and turns them into fields, as one step. */
+  const detectFields = useCallback(async () => {
+    if (detecting) return;
+    setDetecting(true);
+    try {
+      const { detectPage, purpose } = await import("./forms/detect");
+      const { form, all } = formRef.current;
+      const taken = new Set([...all.map((f) => f.name), ...form.defs.map((d) => d.name)]);
+      const defs: FieldDef[] = [];
+      for (const p of pages) {
+        const doc = docs[p.docId];
+        const glyphs = await pageGlyphs(doc.id, doc.proxy, p.index).catch(() => []);
+        const existing = [...all, ...defs].filter((f) => f.pageId === p.id).map((f) => f.box);
+        const found = await detectPage(doc.proxy, p.index, glyphs, existing);
+        for (const s of found) {
+          // The label tells what the line is for: a date, a signature, an email or a phone number.
+          const kind = s.kind === "text" ? purpose(s.label) : null;
+          const tool: FieldTool =
+            s.kind === "checkbox" ? "checkbox" : kind === "date" ? "date" : kind === "signature" ? "signature" : s.multiline ? "paragraph" : "text";
+          const def = newField(tool, uid("w"), p.id, s.box, taken);
+          const name = s.label ? uniqueName(s.label.slice(0, 60), taken) : def.name;
+          taken.add(name);
+          const format = kind === "email" ? ({ type: "email" } as const) : kind === "phone" ? ({ type: "phone" } as const) : def.format;
+          defs.push({ ...def, name, key: designKey(name), format });
+        }
+      }
+      if (!defs.length) {
+        notify({ message: "No se encontraron líneas, cajas ni casillas vacías que convertir en campos." });
+        return;
+      }
+      const version = state.version + 1;
+      applyForm({ form: { ...form, defs: [...form.defs, ...defs] } });
+      setShowFieldPanel(true);
+      setFieldSel(null);
+      notify({
+        message: `Se añadieron ${defs.length === 1 ? "1 campo" : `${defs.length} campos`}. Revisa sus nombres y tipos en el panel.`,
+        action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+        version,
+      });
+    } catch (err) {
+      console.error(err);
+      notify({ tone: "error", message: "No se pudieron buscar los campos. Vuelve a intentarlo." });
+    } finally {
+      setDetecting(false);
+    }
+  }, [detecting, pages, docs, notify, state.version, applyForm]);
+
+  const exportData = useCallback(
+    (format: DataFormat) => {
+      const f = DATA_FORMATS.find((x) => x.format === format)!;
+      const base = stripExt(docName) || "formulario";
+      const text = writeData(formEntries(formModel.all, state.fields, formModel.computed), format, `${base}.pdf`);
+      downloadBytes(dataBytes(text, format), `${base} (datos).${f.ext}`, f.mime);
+      setDialog(null);
+      notify({ message: `Datos descargados: ${base} (datos).${f.ext}` });
+    },
+    [docName, formModel, state.fields, notify],
+  );
+  const importData = useCallback(
+    async (file: File) => {
+      let applied;
+      try {
+        applied = applyData(formModel.all, readData(new Uint8Array(await file.arrayBuffer())));
+      } catch (err) {
+        if (!(err instanceof DataError)) console.error(err);
+        notify({ tone: "error", message: "Ese archivo no tiene datos de formulario que Pliego pueda leer. Usa un archivo FDF, XFDF, JSON o CSV." });
+        return;
+      }
+      if (!applied.matched) {
+        notify({ tone: "error", message: "Ninguno de los campos de ese archivo está en este formulario: revisa que sea el de este PDF." });
+        return;
+      }
+      const version = state.version + 1;
+      dispatch({ type: "setFields", values: applied.values });
+      const extra = applied.unknown.length
+        ? ` ${applied.unknown.length === 1 ? "1 dato no tenía" : `${applied.unknown.length} datos no tenían`} campo en este formulario.`
+        : "";
+      notify({
+        message: `Se cargaron ${applied.matched === 1 ? "1 respuesta" : `${applied.matched} respuestas`}.${extra}`,
+        action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+        version,
+      });
+    },
+    [formModel.all, notify, state.version],
+  );
+  const clearForm = useCallback(() => {
+    const values = clearedValues(formModel.all);
+    const version = state.version + 1;
+    dispatch({ type: "setFields", values });
+    setFlagged(new Set());
+    notify({
+      message: "Se vaciaron las respuestas del formulario.",
+      action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+      version,
+    });
+  }, [formModel.all, notify, state.version]);
+
+  const formView = useMemo(
+    () => ({ values: state.fields, computed: formModel.computed, byPage: formModel.byPage }),
+    [state.fields, formModel.computed, formModel.byPage],
+  );
   const formControl = useMemo<FormControl>(
     () => ({
       values: state.fields,
+      computed: formModel.computed,
+      byPage: formModel.byPage,
       onChange: (key: string, value: FieldValue) => dispatch({ type: "setField", key, value }),
       highlight: highlightFields,
+      flagged,
       onSign: (pageId, box) => {
         setSigTarget({ pageId, box });
         setShowSignature(true);
       },
+      design: designControl,
     }),
-    [state.fields, highlightFields],
+    [state.fields, formModel.computed, formModel.byPage, highlightFields, flagged, designControl],
   );
-
-  useEffect(() => {
-    let live = true;
-    Promise.all(Object.values(docs).map(formInfo)).then((infos) => {
-      if (live) setFormFields(infos.reduce((n, i) => n + (i?.fields ?? 0), 0));
-    });
-    return () => {
-      live = false;
-    };
-  }, [docs]);
-
   /** The properties shown: those of the selected annotation, or of the tool about to draw. */
   const propsCtx: AnnKind | "edittext" | "textsel" | null = selectedAnn
     ? selectedAnn.kind
@@ -903,6 +1167,9 @@ export default function App() {
       } else if (mod && k === "y") {
         e.preventDefault();
         dispatch({ type: "redo" });
+      } else if (mod && k === "d" && designing && fieldSel) {
+        e.preventDefault();
+        copyField(fieldSel);
       } else if (mod && k === "d" && selectedAnn) {
         e.preventDefault();
         duplicateAnn();
@@ -920,6 +1187,26 @@ export default function App() {
         setZoom("fit");
       } else if (mod || e.altKey) {
         return;
+      } else if (designing) {
+        const f = fieldSel ? formRef.current.all.find((x) => x.id === fieldSel) : null;
+        const page = f ? pages.find((p) => p.id === f.pageId) : null;
+        const step = f && page ? nudge(e.key, e.shiftKey, page.rotation) : null;
+        if ((k === "delete" || k === "backspace") && f) {
+          e.preventDefault();
+          deleteField(f.id);
+        } else if (step && f) {
+          e.preventDefault();
+          const { form, all, values } = formRef.current;
+          applyForm(moveField(form, all, values, f.id, { ...f.box, x: f.box.x + step[0], y: f.box.y + step[1] }));
+        } else if (!e.shiftKey && FIELD_KEYS[k]) {
+          e.preventDefault();
+          setFieldTool(FIELD_KEYS[k]);
+        } else if (k === "escape") {
+          if (fieldTool !== "select") setFieldTool("select");
+          else if (fieldSel) setFieldSel(null);
+        } else if (e.key === "?") {
+          setShowKeys(true);
+        }
       } else if ((k === "delete" || k === "backspace") && selectedAnn) {
         e.preventDefault();
         dispatch({ type: "removeAnn", id: selectedAnn.id });
@@ -959,7 +1246,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selected, selectedAnn, duplicateAnn, view, chooseTool, tool, textSel, copyText]);
+  }, [hasDoc, pickFiles, save, stepZoom, remove, targetIds, selected, selectedAnn, duplicateAnn, view, chooseTool, tool, textSel, copyText, designing, fieldSel, fieldTool, pages, copyField, deleteField, applyForm]);
 
   const openSearch = useCallback(() => {
     setView("read");
@@ -1112,7 +1399,7 @@ export default function App() {
             list,
             docs,
             state.anns.filter((a) => ids.has(a.pageId)),
-            { fields: state.fields, flatten: flattenForm, ocr: state.ocr },
+            { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
             { settings: { ...state.doc, meta: { ...state.doc.meta, title: part.title ?? state.doc.meta.title } }, rasterize },
           );
           files[partName(base, part, i, parts.length)] = bytes;
@@ -1128,7 +1415,7 @@ export default function App() {
         setSplitBusy(null);
       }
     },
-    [docName, pages, docs, state.anns, state.fields, state.ocr, state.doc, flattenForm, notify, rasterize],
+    [docName, pages, docs, state.anns, state.fields, state.ocr, state.doc, flattenForm, notify, rasterize, formModel.computed],
   );
 
   const inspectHidden = useCallback(async () => {
@@ -1242,6 +1529,19 @@ export default function App() {
     },
     { label: "Dividir en varios PDF…", icon: <Scissors size={16} aria-hidden="true" />, run: () => setDialog("split"), disabled: pages.length < 2 },
     { label: "Propiedades del documento…", icon: <Info size={16} aria-hidden="true" />, run: () => setDialog("props") },
+    {
+      label: formFields ? "Editar el formulario" : "Crear un formulario",
+      icon: <FormInput size={16} aria-hidden="true" />,
+      run: startDesign,
+      separatorBefore: true,
+    },
+    ...(formFields
+      ? [
+          { label: "Importar datos del formulario…", icon: <FileUp size={16} aria-hidden="true" />, run: () => dataInput.current?.click() },
+          { label: "Exportar datos del formulario…", icon: <FileDown size={16} aria-hidden="true" />, run: () => setDialog("data") },
+          { label: "Vaciar el formulario", icon: <Eraser size={16} aria-hidden="true" />, run: clearForm },
+        ]
+      : []),
     {
       label: state.doc.security ? "Cambiar la contraseña…" : "Proteger con contraseña…",
       icon: <LockKeyhole size={16} aria-hidden="true" />,
@@ -1362,6 +1662,21 @@ export default function App() {
     />
   );
 
+  const dataPicker = (
+    <input
+      ref={dataInput}
+      type="file"
+      accept=".fdf,.xfdf,.xml,.json,.csv,.txt,application/vnd.fdf,application/vnd.adobe.xfdf,application/json,text/csv,text/plain"
+      hidden
+      aria-label="Archivo de datos del formulario"
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) void importData(f);
+        e.target.value = "";
+      }}
+    />
+  );
+
   const overlays = (
     <>
       <Toast toast={toast} onDone={clearToast} />
@@ -1381,7 +1696,7 @@ export default function App() {
   }
 
   return (
-    <FormValues.Provider value={state.fields}>
+    <FormValues.Provider value={formView}>
     <div className="app" data-view={view}>
       <TopBar
         name={docName}
@@ -1412,7 +1727,7 @@ export default function App() {
         docMenu={docMenu}
       />
 
-      <div className="workspace" data-panel={view === "read" && (showComments || showBookmarks)} data-search={view === "read" && searchOpen}>
+      <div className="workspace" data-panel={view === "read" && (showComments || showBookmarks || (designing && showFieldPanel))} data-search={view === "read" && searchOpen}>
         {pages.length === 0 ? (
           <div className="desk desk-empty">
             <div className="empty">
@@ -1463,7 +1778,8 @@ export default function App() {
               decor={decor}
             />
             <FormBar
-              open={!propsCtx && formFields > 0}
+              open={!designing && !propsCtx && formFields > 0}
+              onDesign={startDesign}
               fields={formFields}
               highlight={highlightFields}
               flatten={flattenForm}
@@ -1473,9 +1789,36 @@ export default function App() {
                 localStorage.setItem(FLATTEN_KEY, v ? "1" : "0");
               }}
             />
-            <ToolPalette tool={tool} onTool={chooseTool} />
+            {designing ? (
+              <>
+                <FieldPalette tool={fieldTool} onTool={setFieldTool} />
+                <DesignBar
+                  tool={fieldTool}
+                  count={uniqueFields(formModel.all).length}
+                  panel={showFieldPanel}
+                  detecting={detecting}
+                  onDetect={detectFields}
+                  onPanel={() => setShowFieldPanel((v) => !v)}
+                  onDone={endDesign}
+                />
+                <FieldPanel
+                  open={showFieldPanel}
+                  all={formModel.all}
+                  pages={pages}
+                  selected={selectedField}
+                  onSelect={(id) => (id ? goToField(id) : setFieldSel(null))}
+                  onChange={changeField}
+                  onDuplicate={copyField}
+                  onDelete={deleteField}
+                  onMove={stepField}
+                  onClose={() => setShowFieldPanel(false)}
+                />
+              </>
+            ) : (
+              <ToolPalette tool={tool} onTool={chooseTool} />
+            )}
             <PropsBar
-              ctx={propsCtx}
+              ctx={designing ? null : propsCtx}
               values={propsValues}
               selected={!!selectedAnn}
               replacing={selectedAnn?.kind === "text" && !!selectedAnn.replace}
@@ -1707,6 +2050,8 @@ export default function App() {
       />
       {input}
       {imagePicker}
+      {dataPicker}
+      <DataDialog open={dialog === "data"} count={uniqueFields(formModel.all).filter((f) => f.kind !== "signature").length} onClose={() => setDialog(null)} onExport={exportData} />
       {overlays}
     </div>
     </FormValues.Provider>

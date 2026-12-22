@@ -7,10 +7,11 @@ type Props = {
   flatten: boolean;
   onHighlight: (v: boolean) => void;
   onFlatten: (v: boolean) => void;
+  onDesign: () => void;
 };
 
 /** Shown while reading a PDF with a form and nothing else is being edited. */
-export function FormBar({ open, fields, highlight, flatten, onHighlight, onFlatten }: Props) {
+export function FormBar({ open, fields, highlight, flatten, onHighlight, onFlatten, onDesign }: Props) {
   const { mounted, state } = usePresence(open);
   if (!mounted) return null;
   return (
@@ -21,6 +22,9 @@ export function FormBar({ open, fields, highlight, flatten, onHighlight, onFlatt
       <span className="pb-sep" aria-hidden="true" />
       <button type="button" className="pb-text" aria-pressed={highlight} onClick={() => onHighlight(!highlight)}>
         Resaltar campos
+      </button>
+      <button type="button" className="pb-text" onClick={onDesign}>
+        Editar campos
       </button>
       <span className="pb-sep" aria-hidden="true" />
       <span className="pb-label" id="formbar-download">

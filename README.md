@@ -65,6 +65,15 @@ Todo está en el menú **Documento** de la barra superior.
 - **Quitar datos ocultos:** muestra lo que el PDF guarda sin que se vea (propiedades, comentarios y adjuntos de otros, scripts y acciones automáticas, texto invisible, datos privados de programas) y quita lo que elijas al descargar.
 - **Firmar digitalmente:** con tu certificado (.p12 o .pfx) o con uno nuevo que puedes guardar para volver a firmar. La firma puede verse en la página o no, lleva motivo y lugar, y Adobe, poppler y otros lectores la validan. Al abrir un PDF firmado, Pliego comprueba sus firmas (RSA y ECDSA) y dice si el documento cambió después.
 
+## Fase 9: crear y editar formularios
+
+- **Editar el formulario** (menú Documento, o **Editar campos** en la barra del formulario): dibuja campos de texto, párrafo, fecha, casilla, opción, lista desplegable, lista y firma. Se mueven arrastrando, cambian de tamaño desde sus esquinas y se mueven con las flechas (`Shift` para ir más rápido). `Ctrl D` duplica y `Supr` borra. Los campos que ya traía el PDF también se mueven, renombran o quitan.
+- **Panel de campos:** la lista de campos por página, en el orden en que `Tab` los recorre (se cambia con las flechas), y los ajustes del campo elegido: nombre, texto de ayuda, obligatorio, solo lectura, valor inicial, máximo de letras, opciones, letra, alineación, borde y fondo.
+- **Formatos y cálculos:** un campo puede aceptar solo números, moneda (por ejemplo, S/ 1,234.50), porcentaje, fecha, correo o teléfono, y puede ser la suma, el promedio, el producto, el mínimo o el máximo de otros campos. Funciona en Pliego mientras escribes y también en Acrobat, porque se guarda con sus scripts estándar.
+- **Antes de descargar** se comprueban los campos obligatorios y los formatos: los que faltan se marcan en rojo, con la opción de descargar igual.
+- **Detectar campos:** en un formulario sin campos (impreso o escaneado), busca las líneas para escribir, las cajas vacías, las celdas de tablas y las casillas, y crea los campos con el nombre del texto que tienen al lado o encima. Las líneas de fecha, firma, correo o teléfono reciben el tipo que corresponde.
+- **Datos del formulario** (menú Documento): exporta las respuestas en XFDF, FDF, CSV o JSON, impórtalas desde cualquiera de esos formatos (también los que crea Acrobat) y vacía el formulario. Todo se puede deshacer.
+
 ## Fase 3: editar el texto del PDF
 
 Con **Editar texto del PDF** (`E`) cada línea o párrafo de la página se marca suavemente. Pulsa uno para cambiarlo:
@@ -130,7 +139,7 @@ npm run check
 
 Corre todo en orden: tipos, lint, pruebas unitarias, compilación y pruebas en el navegador. Cada parte también se puede correr sola:
 
-- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades.
+- **`npm test`**: pruebas unitarias con Vitest (`tests/unit`). Cubren el historial de cambios, el ajuste de líneas, la lectura y escritura del texto original, el descifrado de PDF protegidos y el PDF que se descarga en cada caso: unir, girar, extraer, anotaciones, texto reemplazado, capa de OCR y formularios. También la búsqueda, el subrayado y tachado en cualquier dirección, los sellos y las notas como comentarios del PDF, el recorte en páginas giradas, la numeración, la marca de agua, los marcadores como índice del PDF, la división en partes y las propiedades. Y el formulario: formatos, cálculos, campos obligatorios, el diseño de campos, los campos escritos en el PDF con sus scripts de Acrobat, los datos en FDF, XFDF, CSV y JSON, y la detección de campos.
 - **`npm run test:e2e`**: pruebas en Chromium con Playwright (`tests/e2e`), sobre la app compilada. Abren PDF reales de `tests/fixtures`, hacen lo que haría una persona y revisan el archivo descargado. También prueban el uso sin conexión, el aviso de versión nueva, la accesibilidad con axe, el teclado, varios anchos de pantalla y un teléfono (Pixel 7). Una prueba falla si aparece cualquier error en la consola.
 - **`npm run lint`** y **`npm run typecheck`**.
 

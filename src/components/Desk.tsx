@@ -12,13 +12,22 @@ import { FormLayer } from "../forms/FormLayer";
 import type { FieldValue } from "../forms/fields";
 import type { Box } from "../annotations/types";
 import type { Fields, Ocr } from "../store";
+import type { FieldDef } from "../forms/model";
+import { DesignLayer, type DesignControl } from "../forms/DesignLayer";
 
 export type FormControl = {
   values: Fields;
+  computed: Record<string, string>;
+  byPage: Map<string, FieldDef[]>;
   onChange: (key: string, value: FieldValue) => void;
   highlight: boolean;
+  flagged: Set<string>;
   onSign: (pageId: string, box: Box) => void;
+  /** Set while the form is being designed: fields are boxes to move instead of controls to fill. */
+  design: DesignControl | null;
 };
+
+const NO_FIELDS: FieldDef[] = [];
 
 type Props = {
   pages: PageRef[];
@@ -120,6 +129,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
       role="region"
       aria-label="Vista de lectura"
       data-tool={control.tool}
+      data-design={!!form.design}
       onPointerDown={(e) => {
         // With the selection tool the page lets clicks through to its form fields; a click elsewhere drops the selection.
         const t = e.target as HTMLElement;
@@ -151,20 +161,23 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
               <div className="paper paper-page" data-cropped={!!p.crop} style={{ width: w, height: h }}>
                 <div className="paper-full" style={{ width: fw, height: fh, left: -Math.round(v.shown.x * k), top: -Math.round(v.shown.y * k) }}>
                 <PageCanvas doc={doc} index={p.index} width={fw} rotation={p.rotation} />
-                <FormLayer
-                  doc={doc}
-                  index={p.index}
-                  W={base.width}
-                  H={base.height}
-                  scale={k}
-                  rotation={p.rotation}
-                  values={form.values}
-                  onChange={form.onChange}
-                  active={control.tool === "select"}
-                  highlight={form.highlight}
-                  onSign={(box) => form.onSign(p.id, box)}
-                  anns={annsByPage.get(p.id) ?? EMPTY}
-                />
+                {!form.design && (
+                  <FormLayer
+                    fields={form.byPage.get(p.id) ?? NO_FIELDS}
+                    W={base.width}
+                    H={base.height}
+                    scale={k}
+                    rotation={p.rotation}
+                    values={form.values}
+                    computed={form.computed}
+                    onChange={form.onChange}
+                    active={control.tool === "select"}
+                    highlight={form.highlight}
+                    flagged={form.flagged}
+                    onSign={(box) => form.onSign(p.id, box)}
+                    anns={annsByPage.get(p.id) ?? EMPTY}
+                  />
+                )}
                 <AnnotationLayer
                   pageId={p.id}
                   W={base.width}
@@ -177,6 +190,17 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   source={{ doc, index: p.index, ocr: ocr[`${p.docId}:${p.index}`] }}
                   searchHits={hits.get(p.id)}
                 />
+                {form.design && (
+                  <DesignLayer
+                    pageId={p.id}
+                    fields={form.byPage.get(p.id) ?? NO_FIELDS}
+                    W={base.width}
+                    H={base.height}
+                    scale={k}
+                    rotation={p.rotation}
+                    control={form.design}
+                  />
+                )}
                 </div>
                 <DecorLayer
                   W={v.seen.width}

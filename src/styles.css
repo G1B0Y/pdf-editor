@@ -2585,6 +2585,11 @@ select.fm-input:not([multiple]) {
   .workspace[data-panel="true"] {
     --panel-w: 0px;
   }
+  /* The panel is a sheet at the bottom: the bar of properties stays centred over the page. */
+  .workspace[data-panel="true"] .propsbar {
+    left: 8px;
+    max-width: calc(100% - 16px);
+  }
   .comments {
     position: absolute;
     inset: auto 0 0 0;
@@ -2839,7 +2844,8 @@ select.fm-input:not([multiple]) {
 .f-inline-wide {
   width: 180px;
 }
-.dialog .f-hint {
+.dialog .f-hint,
+.fieldpanel .f-hint {
   color: var(--graphite);
   font-size: var(--t-12);
   line-height: 1.5;
@@ -3146,4 +3152,306 @@ select.fm-input:not([multiple]) {
 .sig-who {
   font-size: var(--t-12);
   color: var(--graphite);
+}
+
+/* ---------- Form designer ---------- */
+
+/* Required fields carry a thin red edge while fields are shown; wrong or missing answers get a red frame. */
+.form-layer[data-highlight="true"] .fm[data-required] {
+  box-shadow: inset 2px 0 0 rgb(179 38 30 / 0.55);
+}
+.form-layer .fm[data-invalid] {
+  outline: 1.5px solid var(--danger);
+  outline-offset: 0.5px;
+  background-image: linear-gradient(var(--danger-wash), var(--danger-wash));
+}
+
+.desk[data-design="true"] .ann-overlay {
+  pointer-events: none;
+}
+
+.design-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center;
+  touch-action: none;
+}
+.design-layer:not([data-tool="select"]) {
+  cursor: crosshair;
+}
+
+/* Each field is a tinted box with its name; the file's own fields are dashed until they are changed. */
+.df {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+  overflow: hidden;
+  outline: 1.5px solid var(--cyan);
+  outline-offset: -0.75px;
+  background: rgb(11 122 150 / 0.12);
+  color: var(--cyan-ink);
+  cursor: move;
+  user-select: none;
+}
+.design-layer:not([data-tool="select"]) .df {
+  cursor: crosshair;
+}
+.df[data-own="true"] {
+  outline-style: dashed;
+  outline-color: var(--graphite);
+  background: rgb(26 34 56 / 0.07);
+  color: var(--ink-2);
+}
+.df[data-selected="true"] {
+  outline-style: solid;
+  outline-color: var(--cyan);
+  background: rgb(11 122 150 / 0.22);
+  color: var(--cyan-ink);
+}
+.df[data-kind="checkbox"],
+.df[data-kind="radio"] {
+  justify-content: center;
+  padding: 0;
+}
+.df[data-kind="radio"] {
+  border-radius: 50%;
+}
+.df-name {
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.df-icon {
+  flex: none;
+}
+.df-mark {
+  line-height: 1;
+  font-weight: 700;
+}
+.df-dot {
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  background: currentColor;
+}
+.df-new {
+  outline-style: dashed;
+  background: rgb(11 122 150 / 0.08);
+}
+
+.designbar-count {
+  color: var(--graphite);
+  font-variant-numeric: tabular-nums;
+}
+.pb-text[aria-pressed="true"] .designbar-count {
+  color: inherit;
+}
+.pb-text:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.fp-back,
+.fp-go {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.fp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px 0 4px;
+  margin-left: -8px;
+  border-radius: var(--r-control);
+  font-size: var(--t-13);
+  font-weight: 600;
+}
+.fp-back:hover {
+  background: var(--chrome-2);
+}
+
+.fp-list {
+  padding: 0 8px 12px;
+}
+.fp-page ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fp-page-title {
+  padding: 12px 8px 4px;
+  color: var(--graphite);
+  font-size: var(--t-12);
+  font-weight: 600;
+}
+.fp-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.fp-go {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-control);
+  font-size: var(--t-13);
+  text-align: left;
+}
+.fp-go:hover {
+  background: var(--chrome-2);
+}
+.fp-go svg {
+  flex: none;
+  color: var(--graphite);
+}
+.fp-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fp-req {
+  margin-left: auto;
+  color: var(--danger);
+  font-size: var(--t-12);
+  white-space: nowrap;
+}
+.fp-step {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.fp-settings {
+  display: grid;
+  gap: 12px;
+  padding: 4px 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fp-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--t-13);
+  font-weight: 600;
+}
+.fp-where {
+  margin-left: auto;
+  color: var(--graphite);
+  font-weight: 500;
+}
+.fp-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.fp-comb {
+  align-self: end;
+  padding-bottom: 8px;
+}
+.fp-group {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.fp-sources {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+}
+.fp-sources legend {
+  margin-bottom: 6px;
+}
+.fp-area {
+  min-height: 88px;
+  padding-block: 8px;
+  resize: vertical;
+}
+.fp-align {
+  align-self: start;
+}
+.fp-align button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+}
+.fp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.fp-delete {
+  color: var(--danger);
+}
+
+@media (max-width: 1080px) {
+  .designbar-hint,
+  .designbar-hint + .pb-sep {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .fieldpanel {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 20;
+    width: auto;
+    max-height: 55%;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+    box-shadow: var(--shadow-float);
+  }
+}
+@media (max-width: 480px) {
+  .designbar .hide-sm {
+    display: none;
+  }
+  /* The button keeps its name for screen readers; on a phone only its icon shows. */
+  .designbar-detect {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.data-formats {
+  gap: 8px;
+}
+.data-formats .data-format {
+  align-items: flex-start;
+}
+.data-format input {
+  margin-top: 3px;
+}
+.data-format > span {
+  display: grid;
+  gap: 2px;
+}
+.data-format-name {
+  font-weight: 600;
+}
+.data-formats legend {
+  margin-top: 12px;
 }

@@ -263,7 +263,8 @@ function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: Sourc
   const fw = Math.round(w * scale);
   const k = fw / w;
   const angle = useAngle(page.rotation);
-  const values = useFormValues();
+  const form = useFormValues();
+  const fields = form.byPage.get(page.id);
 
   return (
     // The picture of the page is for the eyes; the option's label names it.
@@ -275,7 +276,9 @@ function Paper({ page, doc, box, anns, fontsReady }: { page: PageRef; doc: Sourc
       >
         <span className="paper-full" style={{ width: fw, height: Math.round(h * k), left: -Math.round(kept.x * k), top: -Math.round(kept.y * k) }}>
           <PageCanvas doc={doc} index={page.index} width={fw} cache />
-          <FormLayer doc={doc} index={page.index} W={w} H={h} scale={k} rotation={0} values={values} />
+          {fields?.length ? (
+            <FormLayer fields={fields} W={w} H={h} scale={k} rotation={0} values={form.values} computed={form.computed} />
+          ) : null}
           {anns.length > 0 && <AnnotationLayer pageId={page.id} W={w} H={h} scale={k} rotation={0} anns={anns} fontsReady={fontsReady} />}
         </span>
       </span>
