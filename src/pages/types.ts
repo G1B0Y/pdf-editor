@@ -2,6 +2,7 @@ import type { Cleanup } from "../security/sanitize";
 import type { Box } from "../annotations/types";
 import { EMPTY_FORM, type FormDesign } from "../forms/model";
 import type { OptimizeLevel } from "../convert/optimize";
+import type { Attachment } from "../deliver/attachments";
 
 /** Where a line of a header or footer sits on the page. */
 export type Slot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
@@ -34,6 +35,29 @@ export type Watermark = {
   /** Degrees, counter-clockwise as seen: 0 lies flat, 45 runs up the page. */
   angle: number;
 };
+
+/**
+ * Bates numbering, as legal files are numbered: a code on every page, made of a prefix, a running
+ * number with leading zeros and a suffix ("EXP-000123"). The number goes on from one file to the next.
+ */
+export type Bates = {
+  prefix: string;
+  suffix: string;
+  /** The number of the first page. */
+  start: number;
+  /** How many digits the number has, with zeros in front. */
+  digits: number;
+  slot: Slot;
+  size: number;
+  color: string;
+  font: "sans" | "serif";
+  /** Distance from the edge of the page, in points. */
+  margin: number;
+  /** Bold, as stamped codes usually are. */
+  bold: boolean;
+};
+
+export const DEFAULT_BATES: Bates = { prefix: "", suffix: "", start: 1, digits: 6, slot: "br", size: 10, color: "#1f1f1f", font: "sans", margin: 20, bold: true };
 
 /** An entry of the PDF's table of contents (its bookmarks), pointing at a page. */
 export type Bookmark = { id: string; title: string; pageId: string; level: number };
@@ -69,6 +93,7 @@ export type Security = {
 export type DocSettings = {
   header: HeaderFooter | null;
   watermark: Watermark | null;
+  bates: Bates | null;
   bookmarks: Bookmark[];
   meta: Meta;
   security: Security | null;
@@ -78,11 +103,17 @@ export type DocSettings = {
   form: FormDesign;
   /** How much lighter the downloaded file is made; null: as it is. */
   optimize: OptimizeLevel | null;
+  /** Notes and the file's own annotations are made part of the page on download. */
+  flattenAnnots?: boolean;
+  /** Files attached to the document; left out: those the open files have. */
+  attachments?: Attachment[];
+  /** The downloaded file is made PDF/A, to be archived. */
+  pdfa?: boolean;
 };
 
 export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };
 
-export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bookmarks: [], meta: EMPTY_META, security: null, cleanup: null, form: EMPTY_FORM, optimize: null };
+export const EMPTY_SETTINGS: DocSettings = { header: null, watermark: null, bates: null, bookmarks: [], meta: EMPTY_META, security: null, cleanup: null, form: EMPTY_FORM, optimize: null };
 
 export const DEFAULT_HEADER: HeaderFooter = {
   slots: { tl: "", tc: "", tr: "", bl: "", bc: "{n}", br: "" },

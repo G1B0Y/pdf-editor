@@ -208,6 +208,7 @@ export function ShortcutsDialog({ open, onClose, mod }: { open: boolean; onClose
   const rows: Array<[string, string[][]]> = [
     ["Abrir un PDF", [[mod, "O"]]],
     ["Descargar el PDF", [[mod, "S"]]],
+    ["Imprimir", [[mod, "P"]]],
     ["Buscar en el documento", [[mod, "F"]]],
     ["Copiar el texto seleccionado", [[mod, "C"]]],
     ["Deshacer", [[mod, "Z"]]],

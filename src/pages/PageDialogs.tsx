@@ -6,12 +6,14 @@ import type { PageRef, SourceDoc } from "../store";
 import { displaySize } from "../lib/pdf";
 import type { Box } from "../annotations/types";
 import { DecorLayer } from "./DecorLayer";
-import { pageFacts, todayLabel } from "./decor";
+import { batesCode, pageFacts, todayLabel } from "./decor";
 import { MIN_CROP, MM, cleanCrop, pageView, turnBox } from "./geometry";
 import { contentBox } from "./content";
 import { partLabel, splitParts, type Part, type SplitMode } from "./split";
 import {
+  DEFAULT_BATES,
   DEFAULT_HEADER,
+  type Bates,
   DEFAULT_WATERMARK,
   type Bookmark,
   type HeaderFooter,
@@ -30,6 +32,7 @@ function Preview({
   total,
   header = null,
   watermark = null,
+  bates = null,
   file = "",
   children,
   whole = false,
@@ -40,6 +43,7 @@ function Preview({
   total: number;
   header?: HeaderFooter | null;
   watermark?: Watermark | null;
+  bates?: Bates | null;
   file?: string;
   children?: (k: number) => ReactNode;
   /** Show the whole page, crop or not (the crop dialog draws its own frame). */
@@ -58,7 +62,7 @@ function Preview({
         <div className="paper-full" style={{ width: fw, height: Math.round(v.full.height * k), left: -v.shown.x * k, top: -v.shown.y * k }}>
           <PageCanvas doc={doc} index={page.index} width={fw} rotation={page.rotation} />
         </div>
-        <DecorLayer W={v.seen.width} H={v.seen.height} scale={k} header={header} watermark={watermark} facts={facts} fontsReady />
+        <DecorLayer W={v.seen.width} H={v.seen.height} scale={k} header={header} watermark={watermark} facts={facts} bates={bates} index={index} fontsReady />
         {children?.(k)}
       </div>
       <span className="dlg-preview-caption">Página {index + 1}</span>
@@ -528,6 +532,160 @@ export function HeaderDialog({
             <input type="checkbox" checked={draft.skipFirst} onChange={(e) => patch({ skipFirst: e.target.checked })} />
             La primera página es una portada: sin encabezado ni número
           </label>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/* ---------- Bates numbering ---------- */
+
+/** Where the last numbered document ended: the next one goes on from there. */
+export const BATES_KEY = "pliego.bates";
+export type BatesMemory = Bates & { next: number; last: string };
+
+export function rememberedBates(): BatesMemory | null {
+  try {
+    const m = JSON.parse(localStorage.getItem(BATES_KEY) ?? "null") as BatesMemory | null;
+    return m && typeof m.next === "number" ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+const POSITIONS: Array<{ slot: Slot; label: string }> = [
+  { slot: "tl", label: "Arriba a la izquierda" },
+  { slot: "tc", label: "Arriba al centro" },
+  { slot: "tr", label: "Arriba a la derecha" },
+  { slot: "bl", label: "Abajo a la izquierda" },
+  { slot: "bc", label: "Abajo al centro" },
+  { slot: "br", label: "Abajo a la derecha" },
+];
+
+export function BatesDialog({
+  open,
+  value,
+  header,
+  doc,
+  page,
+  index,
+  total,
+  onApply,
+  onClose,
+}: {
+  open: boolean;
+  value: Bates | null;
+  /** The header and footer: a code in a corner they already use would sit on top of them. */
+  header: HeaderFooter | null;
+  doc: SourceDoc | undefined;
+  page: PageRef | undefined;
+  index: number;
+  total: number;
+  onApply: (b: Bates | null) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<Bates>(DEFAULT_BATES);
+  const [memory, setMemory] = useState<BatesMemory | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const m = rememberedBates();
+    setMemory(m);
+    if (value) setDraft(value);
+    else if (m) {
+      const { next, last: _l, ...style } = m;
+      setDraft({ ...DEFAULT_BATES, ...style, start: next });
+    } else setDraft(DEFAULT_BATES);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const patch = (p: Partial<Bates>) => setDraft((d) => ({ ...d, ...p }));
+  const clash = !!header?.slots[draft.slot]?.trim();
+  const first = batesCode(draft, 0);
+  const lastCode = batesCode(draft, Math.max(0, total - 1));
+  const goesOn = !value && memory && draft.start === memory.next && draft.prefix === memory.prefix && draft.suffix === memory.suffix;
+
+  return (
+    <Dialog
+      open={open}
+      title="Numeración Bates"
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          {value && (
+            <button type="button" className="btn btn-quiet f-left" onClick={() => onApply(null)}>
+              Quitar la numeración
+            </button>
+          )}
+          <button type="button" className="btn btn-quiet" onClick={onClose}>
+            Cancelar
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => onApply(draft)}>
+            Numerar todas las páginas
+          </button>
+        </>
+      }
+    >
+      <div className="dlg-split">
+        {doc && page && <Preview doc={doc} page={page} index={index} total={total} bates={draft} />}
+        <div className="f-stack">
+          <p className="f-hint">Cada página lleva un código único, como en los expedientes legales. El número sigue de una página a la siguiente.</p>
+          <div className="f-grid3">
+            <label className="f-field">
+              <span className="f-label">Prefijo</span>
+              <input className="f-input" value={draft.prefix} maxLength={24} placeholder="EXP-" onChange={(e) => patch({ prefix: e.target.value })} />
+            </label>
+            <NumberField label="Primer número" min={0} max={999999999} value={draft.start} onChange={(start) => patch({ start: Math.round(start) })} />
+            <label className="f-field">
+              <span className="f-label">Sufijo</span>
+              <input className="f-input" value={draft.suffix} maxLength={24} onChange={(e) => patch({ suffix: e.target.value })} />
+            </label>
+          </div>
+          <div className="f-grid3">
+            <NumberField label="Dígitos" min={1} max={12} value={draft.digits} onChange={(digits) => patch({ digits: Math.round(digits) })} />
+            <NumberField label="Tamaño" suffix="pt" min={5} max={36} value={draft.size} onChange={(size) => patch({ size })} />
+            <NumberField label="Margen" suffix="mm" min={2} max={60} value={Math.round((draft.margin / MM) * 10) / 10} onChange={(mm) => patch({ margin: mm * MM })} />
+          </div>
+          <p className="f-hint bates-range" aria-live="polite">
+            {total > 1 ? (
+              <>
+                De <strong>{first}</strong> a <strong>{lastCode}</strong>
+              </>
+            ) : (
+              <strong>{first}</strong>
+            )}
+            {goesOn && <> · sigue del último documento numerado, que terminó en {memory!.last}</>}
+          </p>
+          <div className="f-field">
+            <span className="f-label" id="bates-pos">
+              Lugar
+            </span>
+            <div className="f-chips" role="radiogroup" aria-labelledby="bates-pos">
+              {POSITIONS.map((p) => (
+                <button key={p.slot} type="button" role="radio" className="chip" aria-checked={draft.slot === p.slot} onClick={() => patch({ slot: p.slot })}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {clash && (
+            <p className="f-error" role="status">
+              El encabezado o pie ya tiene texto en ese lugar. Elige otro para que no se encimen.
+            </p>
+          )}
+          <div className="f-row">
+            <label className="f-field">
+              <span className="f-label">Letra</span>
+              <select className="f-input" value={draft.font} onChange={(e) => patch({ font: e.target.value as "sans" | "serif" })}>
+                <option value="sans">Sans</option>
+                <option value="serif">Serif</option>
+              </select>
+            </label>
+            <Swatches label="Color" colors={TEXT_COLORS} value={draft.color} onChange={(color) => patch({ color })} />
+            <label className="f-check">
+              <input type="checkbox" checked={draft.bold} onChange={(e) => patch({ bold: e.target.checked })} />
+              Negrita
+            </label>
+          </div>
         </div>
       </div>
     </Dialog>

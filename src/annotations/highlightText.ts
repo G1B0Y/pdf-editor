@@ -146,6 +146,8 @@ export function glyphsFromLines(lines: TextLine[], measure: Measure): Glyph[] {
 /** In the browser, characters are measured with the page's font family on a canvas. */
 let ctx: CanvasRenderingContext2D | null = null;
 export const canvasMeasure: Measure = (text, family) => {
+  // Outside a browser (tests, workers) every character counts the same.
+  if (typeof document === "undefined") return [...text].map(() => 1);
   ctx ??= document.createElement("canvas").getContext("2d");
   if (!ctx) return [...text].map(() => 1);
   ctx.font = `100px ${family}`;

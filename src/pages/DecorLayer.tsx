@@ -1,6 +1,6 @@
 import { screenMeasure } from "../annotations/text";
-import { headerLines, watermarkLayout, type MeasureWidth, type PageFacts } from "./decor";
-import type { HeaderFooter, Watermark } from "./types";
+import { batesLine, headerLines, watermarkLayout, type MeasureWidth, type PageFacts } from "./decor";
+import type { Bates, HeaderFooter, Watermark } from "./types";
 
 const FAMILY = { sans: "Pliego Sans", serif: "Pliego Serif" } as const;
 
@@ -18,15 +18,19 @@ type Props = {
   header: HeaderFooter | null;
   watermark: Watermark | null;
   facts: PageFacts | null;
+  /** Bates numbering, and where the page is in the document (from 0). */
+  bates?: Bates | null;
+  index?: number;
   /** Bumps when the bundled fonts finish loading, so widths are measured again. */
   fontsReady: boolean;
 };
 
 /** Header, footer and watermark as the downloaded PDF will have them, drawn over the page as seen. */
-export function DecorLayer({ W, H, scale, header, watermark, facts }: Props) {
+export function DecorLayer({ W, H, scale, header, watermark, facts, bates = null, index = 0 }: Props) {
   const lines = header && facts ? headerLines(header, facts, W, H, screenWidth(header.font)) : [];
   const mark = watermark ? watermarkLayout(watermark, W, H, screenWidth("sans", true)) : null;
-  if (!lines.length && !mark) return null;
+  const code = bates ? batesLine(bates, index, W, H, screenWidth(bates.font, bates.bold)) : null;
+  if (!lines.length && !mark && !code) return null;
   return (
     <svg
       className="decor-layer"
@@ -34,7 +38,7 @@ export function DecorLayer({ W, H, scale, header, watermark, facts }: Props) {
       height={H * scale}
       viewBox={`0 0 ${W} ${H}`}
       aria-hidden="true"
-      data-decor={[mark ? "watermark" : "", lines.length ? "header" : ""].join(" ").trim()}
+      data-decor={[mark ? "watermark" : "", lines.length ? "header" : "", code ? "bates" : ""].join(" ").trim()}
     >
       {mark && (
         <text
@@ -64,6 +68,18 @@ export function DecorLayer({ W, H, scale, header, watermark, facts }: Props) {
           {l.text}
         </text>
       ))}
+      {code && (
+        <text
+          className="decor-bates"
+          x={code.x}
+          y={code.y}
+          fill={bates!.color}
+          style={{ font: `${bates!.bold ? 700 : 400} ${code.size}px "${FAMILY[bates!.font]}"` }}
+          xmlSpace="preserve"
+        >
+          {code.text}
+        </text>
+      )}
     </svg>
   );
 }

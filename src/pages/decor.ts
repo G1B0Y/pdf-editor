@@ -1,4 +1,4 @@
-import type { HeaderFooter, Slot, Watermark } from "./types";
+import type { Bates, HeaderFooter, Slot, Watermark } from "./types";
 import { SLOTS } from "./types";
 
 export type MeasureWidth = (text: string, size: number) => number;
@@ -75,6 +75,18 @@ export function headerLines(h: HeaderFooter, f: PageFacts, W: number, H: number,
     out.push({ slot, text, x, y, size, width });
   }
   return out;
+}
+
+/** The Bates code of the page at `index` (from 0) of the document. */
+export function batesCode(b: Bates, index: number) {
+  return `${b.prefix}${String(Math.max(0, Math.round(b.start)) + index).padStart(Math.max(1, Math.min(12, b.digits)), "0")}${b.suffix}`;
+}
+
+/** The Bates code of a page, placed like a line of the header or footer. */
+export function batesLine(b: Bates, index: number, W: number, H: number, measure: MeasureWidth): PlacedLine | null {
+  const slots = { tl: "", tc: "", tr: "", bl: "", bc: "", br: "", [b.slot]: batesCode(b, index) };
+  const h: HeaderFooter = { slots, size: b.size, color: b.color, font: b.font, margin: b.margin, start: 1, skipFirst: false };
+  return headerLines(h, { n: index + 1, total: 0, date: "", file: "" }, W, H, measure)[0] ?? null;
 }
 
 /** The watermark of a page as seen: its centre, size and angle, shrunk to fit inside the page. */

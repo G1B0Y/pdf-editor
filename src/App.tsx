@@ -23,15 +23,15 @@ import { CommentsPanel, commentItems } from "./components/CommentsPanel";
 import { stampDate, stampScale, stampSize } from "./annotations/stamps";
 import { screenMeasure } from "./annotations/text";
 import { readInfo, readOutline } from "./pages/outline";
-import { todayLabel } from "./pages/decor";
+import { batesCode, todayLabel } from "./pages/decor";
 import { pageView } from "./pages/geometry";
 import { blankDoc, pageTitle } from "./pages/blank";
 import { BookmarksPanel, insertBookmark } from "./pages/BookmarksPanel";
-import { CropDialog, HeaderDialog, PropertiesDialog, SplitDialog, WatermarkDialog } from "./pages/PageDialogs";
+import { BATES_KEY, BatesDialog, CropDialog, HeaderDialog, PropertiesDialog, SplitDialog, WatermarkDialog, type BatesMemory } from "./pages/PageDialogs";
 import { partName, type Part } from "./pages/split";
 import type { MenuItem } from "./components/Menu";
 import { zipSync } from "fflate";
-import { BookMarked, Copy as CopyIcon, Crop, Droplets, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
+import { BookMarked, Copy as CopyIcon, Crop, Droplets, Archive, GitCompareArrows, Hash, Layers, Printer, Paperclip, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
 import { SecurityDialog } from "./security/SecurityDialog";
 import { HiddenDataDialog } from "./security/HiddenDataDialog";
 import { addFindings, hasSignatures, inspectPage, NO_FINDINGS, type Findings } from "./security/sanitize";
@@ -52,11 +52,21 @@ import { OptimizeDialog } from "./convert/OptimizeDialog";
 import { imageFileToPdf, isImageFile } from "./convert/images";
 import { ConvertDialog, type ConvertRequest } from "./convert/ConvertDialog";
 import { canvasCodec } from "./convert/codec";
+import { pdfaProblems } from "./deliver/pdfa";
+import { PdfaDialog } from "./deliver/PdfaDialog";
+import { CompareView } from "./compare/CompareView";
+import { closeComparison, compareDocs, type Comparison } from "./compare/compare";
+import { PrintDialog } from "./deliver/PrintDialog";
+import { isMarkup, stripMarkup } from "./deliver/print";
 import { LEVELS, type OptimizeLevel } from "./convert/optimize";
 import { DATA_FORMATS, DataError, applyData, clearedValues, dataBytes, formEntries, readData, writeData, type DataFormat } from "./forms/data";
 import { nudge, type DesignControl } from "./forms/DesignLayer";
 import { pageGlyphs } from "./annotations/highlightText";
 import { LinkDialog } from "./links/LinkDialog";
+import { FlattenDialog } from "./deliver/FlattenDialog";
+import { AttachmentsDialog } from "./deliver/AttachmentsDialog";
+import { freeName, guessMime, mergeAttachments, readAttachments, type Attachment } from "./deliver/attachments";
+import { countFlattenable } from "./lib/flatten";
 import { linksOf } from "./links/pageLinks";
 import { imagesOf, saveImage } from "./imageedit/picture";
 import { indexPage } from "./search/search";
@@ -74,6 +84,8 @@ import { loadBundledFonts, localFamilies, prepareLocalFont, requestLocalFonts } 
 const PROPS_KEY = "pliego.toolProps";
 
 const FLATTEN_KEY = "pliego.flattenForm";
+/** Ways a single download differs from the usual one. */
+type SaveOptions = { pdfa?: boolean };
 
 const AUTHOR_KEY = "pliego.author";
 
@@ -189,7 +201,7 @@ export default function App() {
     });
   }, []);
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -209,6 +221,11 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const dataInput = useRef<HTMLInputElement>(null);
+  const compareInput = useRef<HTMLInputElement>(null);
+  /** Printing, for the keyboard (Ctrl P), which is set up before it. */
+  const openPrintRef = useRef(() => {});
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [comparing, setComparing] = useState(false);
   const desk = useRef<DeskHandle>(null);
   const toastSeq = useRef(0);
   const savingRef = useRef(false);
@@ -401,9 +418,11 @@ export default function App() {
   );
 
   /** The latest save, for the offer to download anyway (made by save itself). */
-  const saveRef = useRef<(which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }, force?: boolean) => Promise<boolean>>(async () => false);
+  const saveRef = useRef<
+    (which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }, force?: boolean, opts?: SaveOptions) => Promise<boolean>
+  >(async () => false);
   const save = useCallback(
-    async (which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }, force = false): Promise<boolean> => {
+    async (which: "all" | "selection", sign?: { request: SignRequest; p12?: Uint8Array }, force = false, opts: SaveOptions = {}): Promise<boolean> => {
       const set = new Set(selected);
       const list = which === "all" ? pages : pages.filter((p) => set.has(p.id));
       if (!list.length || savingRef.current) return false;
@@ -432,7 +451,7 @@ export default function App() {
           notify({
             tone: "error",
             message: `${parts.join(" y ")}: «${first.name}»${problems.length > 1 ? " y otros" : ""}. Están marcados en rojo.`,
-            action: { label: "Descargar igual", run: () => void saveRef.current(which, sign, true) },
+            action: { label: "Descargar igual", run: () => void saveRef.current(which, sign, true, opts) },
             sticky: true,
           });
           return false;
@@ -442,12 +461,12 @@ export default function App() {
       setSaving(true);
       try {
         const ids = new Set(list.map((p) => p.id));
-        const { bytes, fontFallback, flattenFailed, redacted, optimized } = await buildPdf(
+        const { bytes, fontFallback, flattenFailed, redacted, optimized, pdfa } = await buildPdf(
           list,
           docs,
           state.anns.filter((a) => ids.has(a.pageId)),
           { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
-          { settings: state.doc, rasterize, sign: sign?.request, codec: canvasCodec },
+          { settings: opts.pdfa ? { ...state.doc, pdfa: true } : state.doc, rasterize, sign: sign?.request, codec: canvasCodec },
         );
         if (flattenFailed) {
           notify({
@@ -465,7 +484,19 @@ export default function App() {
         const real = list.filter((p) => !docs[p.docId].blank);
         const sources = new Set(real.map((p) => p.docId)).size;
         const base = stripExt(docs[(real[0] ?? list[0]).docId].name);
-        const name = sign
+        if (pdfa && pdfa.part === null) {
+          // Not PDF/A: said plainly, and the file is there for whoever wants it as it is.
+          notify({
+            tone: "error",
+            message: `No se pudo guardar como PDF/A: ${pdfaProblems(pdfa.problems)}.`,
+            action: { label: "Descargar sin PDF/A", run: () => downloadBytes(bytes, `${base} (editado).pdf`) },
+            sticky: true,
+          });
+          return false;
+        }
+        const name = pdfa
+          ? `${base} (PDF-A).pdf`
+          : sign
           ? `${base} (firmado).pdf`
           : which === "selection"
             ? `${base} (extracto).pdf`
@@ -473,11 +504,23 @@ export default function App() {
               ? `${base} (unido).pdf`
               : `${base} (editado).pdf`;
         downloadBytes(bytes, name);
+        const bates = state.doc.bates;
+        const numbered = bates ? `. Numerado de ${batesCode(bates, 0)} a ${batesCode(bates, list.length - 1)}` : "";
+        if (bates) {
+          // The next document numbered goes on from here.
+          const memory: BatesMemory = { ...bates, next: bates.start + list.length, last: batesCode(bates, list.length - 1) };
+          localStorage.setItem(BATES_KEY, JSON.stringify(memory));
+        }
         if (which === "all") {
           dispatch({ type: "saved" });
           setFlagged(new Set());
         }
-        if (sign) {
+        if (pdfa) {
+          const fonts = pdfa.fontsEmbedded.length;
+          notify({
+            message: `PDF/A-${pdfa.part}b descargado: ${name}${numbered}${fonts ? `. Se incrustaron ${fonts === 1 ? "1 fuente" : `${fonts} fuentes`}` : ""}.`,
+          });
+        } else if (sign) {
           const p12 = sign.p12;
           notify({
             message: `PDF firmado y descargado: ${name}`,
@@ -498,7 +541,7 @@ export default function App() {
             optimized && optimized.saved > 1024
               ? `. Pesa ${fileSize(bytes.length)}, ${Math.round((optimized.saved / (bytes.length + optimized.saved)) * 100)} % menos.`
               : "";
-          notify({ message: `PDF descargado: ${name}${gone}${lighter}` });
+          notify({ message: `PDF descargado: ${name}${numbered}${gone}${lighter}` });
         }
       } catch (err) {
         console.error(err);
@@ -1350,6 +1393,9 @@ export default function App() {
       } else if (mod && k === "s") {
         e.preventDefault();
         save("all");
+      } else if (mod && k === "p") {
+        e.preventDefault();
+        openPrintRef.current();
       } else if (mod && k === "z") {
         e.preventDefault();
         dispatch({ type: e.shiftKey ? "redo" : "undo" });
@@ -1653,6 +1699,46 @@ export default function App() {
     [selected, pages, curIndex, docName, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, rasterize, notify],
   );
 
+  // ---------- Attachments ----------
+  // Those the open files carry, read once per file; the document's list is that, unless changed here.
+  const [fileAtts, setFileAtts] = useState<{ key: string; doc: Attachment[]; page: Array<Attachment & { pageId: string }> } | null>(null);
+  const attKey = useMemo(() => pages.map((p) => `${p.docId}:${p.index}`).join(","), [pages]);
+  useEffect(() => {
+    if (!pages.length) return;
+    let live = true;
+    const ids = [...new Set(pages.map((p) => p.docId))].filter((id) => !docs[id]?.blank);
+    Promise.all(ids.map(async (id) => ({ id, list: readAttachments(await docs[id].lib) })))
+      .then((read) => {
+        if (!live) return;
+        const page = read.flatMap(({ id, list }) =>
+          list.flatMap((a) => {
+            const at = pages.find((p) => p.docId === id && p.index === a.page);
+            return a.page !== undefined && at ? [{ ...a, pageId: at.id }] : [];
+          }),
+        );
+        setFileAtts({ key: attKey, doc: mergeAttachments(read.map((r) => r.list)), page });
+      })
+      .catch(() => live && setFileAtts({ key: attKey, doc: [], page: [] }));
+    return () => {
+      live = false;
+    };
+  }, [attKey, docs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const docAtts = state.doc.attachments ?? fileAtts?.doc ?? null;
+  const attCount = (docAtts?.length ?? 0) + (fileAtts?.page.length ?? 0);
+  const setAtts = useCallback((attachments: Attachment[]) => dispatch({ type: "setDoc", patch: { attachments } }), []);
+  const addAtts = useCallback(
+    async (files: File[]) => {
+      const list = [...(docAtts ?? [])];
+      for (const f of files) {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        list.push({ id: uid("att"), name: freeName(f.name, list.map((a) => a.name)), description: "", mime: f.type || guessMime(f.name), bytes, modified: new Date(f.lastModified) });
+      }
+      setAtts(list);
+      notify({ message: files.length === 1 ? `Se adjuntó «${files[0].name}».` : `Se adjuntaron ${files.length} archivos.` });
+    },
+    [docAtts, setAtts, notify],
+  );
+
   const inspectHidden = useCallback(async () => {
     setFindings(null);
     setDialog("hidden");
@@ -1663,11 +1749,13 @@ export default function App() {
         if (doc.blank) continue;
         total = addFindings(total, inspectPage((await doc.lib).getPage(p.index), doc.sizes[p.index].rotate));
       }
+      // Files attached to the document as a whole, besides the paper clips of its pages.
+      total = { ...total, attachments: total.attachments + (docAtts?.length ?? 0) };
     } catch (err) {
       console.error(err);
     }
     setFindings(total);
-  }, [pages, docs]);
+  }, [pages, docs, docAtts]);
 
   // Files that come signed: their signatures are checked as they were, before any change.
   useEffect(() => {
@@ -1741,6 +1829,81 @@ export default function App() {
     [save, curPage, pages],
   );
 
+  // ---------- Flatten ----------
+  const [fileAnnots, setFileAnnots] = useState<number | null>(null);
+  const openFlatten = useCallback(() => {
+    setFileAnnots(null);
+    setDialog("flatten");
+    const byDoc = new Map<string, number[]>();
+    for (const p of pages) byDoc.set(p.docId, [...(byDoc.get(p.docId) ?? []), p.index]);
+    Promise.all([...byDoc].map(async ([id, idx]) => countFlattenable(await docs[id].lib, idx)))
+      .then((n) => setFileAnnots(n.reduce((a, b) => a + b, 0)))
+      .catch(() => setFileAnnots(0));
+  }, [pages, docs]);
+
+  /** Printing counts the annotations the files bring, as flattening does. */
+  const openPrint = useCallback(() => {
+    if (!pages.length) return;
+    setFileAnnots(null);
+    setDialog("print");
+    const byDoc = new Map<string, number[]>();
+    for (const p of pages) byDoc.set(p.docId, [...(byDoc.get(p.docId) ?? []), p.index]);
+    Promise.all([...byDoc].map(async ([id, idx]) => countFlattenable(await docs[id].lib, idx)))
+      .then((n) => setFileAnnots(n.reduce((a, b) => a + b, 0)))
+      .catch(() => setFileAnnots(0));
+  }, [pages, docs]);
+
+  useEffect(() => {
+    openPrintRef.current = openPrint;
+  }, [openPrint]);
+
+  /** The pages as they print: the download, without password, reduction or PDF/A, numbered as in the whole document. */
+  const buildForPrint = useCallback(
+    async (indices: number[], markup: boolean) => {
+      const list = indices.map((i) => pages[i]).filter(Boolean);
+      const ids = new Set(list.map((p) => p.id));
+      const { bytes } = await buildPdf(
+        list,
+        docs,
+        state.anns.filter((a) => ids.has(a.pageId) && (markup || !isMarkup(a))),
+        { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
+        { settings: { ...state.doc, security: null, optimize: null, pdfa: false, flattenAnnots: false }, rasterize, numbering: { positions: indices, total: pages.length } },
+      );
+      return markup ? bytes : stripMarkup(bytes);
+    },
+    [pages, docs, state.anns, state.fields, state.ocr, state.doc, formModel, flattenForm, rasterize],
+  );
+
+  /** Compares the document as it would download with another PDF. */
+  const compareWith = useCallback(
+    async (file: File) => {
+      if (!pages.length || comparing) return;
+      setComparing(true);
+      notify({ message: `Comparando con «${file.name}»…` });
+      try {
+        const mine = await buildForPrint(
+          pages.map((_, i) => i),
+          true,
+        );
+        const other = new Uint8Array(await file.arrayBuffer());
+        const result = await compareDocs({ bytes: mine, name: stripExt(docName) || "Este documento" }, { bytes: other, name: stripExt(file.name) || "El otro" });
+        setComparison(result);
+      } catch (err) {
+        const message =
+          err instanceof PdfOpenError && err.kind === "password"
+            ? `«${file.name}» tiene contraseña. Ábrelo en Pliego, descárgalo sin ella y compáralo entonces.`
+            : err instanceof PdfOpenError
+              ? `«${file.name}» no es un PDF que se pueda leer.`
+              : failMessage(err, "No se pudo comparar.");
+        if (!(err instanceof PdfOpenError)) console.error(err);
+        notify({ tone: "error", message });
+      } finally {
+        setComparing(false);
+      }
+    },
+    [pages, comparing, buildForPrint, docName, notify],
+  );
+
   const targets = selected.length ? selected.length : 1;
   const docMenu: MenuItem[] = [
     { label: "Insertar página en blanco", icon: <FilePlus size={16} aria-hidden="true" />, run: insertBlank },
@@ -1753,6 +1916,7 @@ export default function App() {
     { label: "Recortar páginas…", icon: <Crop size={16} aria-hidden="true" />, run: () => setDialog("crop"), separatorBefore: true },
     { label: "Encabezado, pie y números…", icon: <PanelTop size={16} aria-hidden="true" />, run: () => setDialog("header") },
     { label: "Marca de agua…", icon: <Droplets size={16} aria-hidden="true" />, run: () => setDialog("watermark") },
+    { label: "Numeración Bates…", icon: <Hash size={16} aria-hidden="true" />, run: () => setDialog("bates") },
     {
       label: "Marcadores",
       icon: <BookMarked size={16} aria-hidden="true" />,
@@ -1771,6 +1935,20 @@ export default function App() {
       separatorBefore: true,
     },
     { label: "Exportar como Word, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
+    { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
+    { label: "Guardar como PDF/A…", icon: <Archive size={16} aria-hidden="true" />, run: () => setDialog("pdfa") },
+    { label: "Imprimir…", icon: <Printer size={16} aria-hidden="true" />, run: () => openPrint() },
+    {
+      label: comparing ? "Comparando…" : "Comparar con otro PDF…",
+      icon: <GitCompareArrows size={16} aria-hidden="true" />,
+      run: () => compareInput.current?.click(),
+      disabled: comparing,
+    },
+    {
+      label: attCount ? `Archivos adjuntos (${attCount})…` : "Archivos adjuntos…",
+      icon: <Paperclip size={16} aria-hidden="true" />,
+      run: () => setDialog("attachments"),
+    },
     {
       label: formFields ? "Editar el formulario" : "Crear un formulario",
       icon: <FormInput size={16} aria-hidden="true" />,
@@ -1804,8 +1982,8 @@ export default function App() {
   ];
 
   const decor = useMemo(
-    () => ({ header: state.doc.header, watermark: state.doc.watermark, file: stripExt(docName), date: todayLabel() }),
-    [state.doc.header, state.doc.watermark, docName],
+    () => ({ header: state.doc.header, watermark: state.doc.watermark, bates: state.doc.bates ?? null, file: stripExt(docName), date: todayLabel() }),
+    [state.doc.header, state.doc.watermark, state.doc.bates, docName],
   );
 
   const goToAnn = useCallback((id: string) => {
@@ -1901,6 +2079,21 @@ export default function App() {
         const into = replacing.current;
         replacing.current = null;
         if (f) void (into ? replaceImage(into, f) : placeImage(f));
+        e.target.value = "";
+      }}
+    />
+  );
+
+  const comparePicker = (
+    <input
+      ref={compareInput}
+      type="file"
+      accept=".pdf,application/pdf"
+      hidden
+      aria-label="PDF para comparar"
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        if (f) void compareWith(f);
         e.target.value = "";
       }}
     />
@@ -2235,6 +2428,95 @@ export default function App() {
           notify({ message: watermark ? "Marca de agua lista en todas las páginas." : "Se quitó la marca de agua." });
         }}
       />
+      <AttachmentsDialog
+        open={dialog === "attachments"}
+        list={docAtts}
+        onPage={fileAtts?.key === attKey ? fileAtts.page : []}
+        pageLabel={(id) => pageLabel(id) ?? "página"}
+        onAdd={(files) => void addAtts(files)}
+        onRemove={(id) => setAtts((docAtts ?? []).filter((a) => a.id !== id))}
+        onRestore={(a, at) => {
+          const list = (docAtts ?? []).filter((x) => x.id !== a.id);
+          list.splice(Math.max(0, Math.min(at, list.length)), 0, a);
+          setAtts(list);
+        }}
+        onDescribe={(id, description) => setAtts((docAtts ?? []).map((a) => (a.id === id ? { ...a, description } : a)))}
+        onSave={(a) => downloadBytes(a.bytes, a.name, a.mime)}
+        onClose={() => setDialog(null)}
+      />
+      <PrintDialog
+        open={dialog === "print"}
+        total={pages.length}
+        current={Math.max(0, pages.findIndex((p) => p.id === current))}
+        selected={pages.flatMap((p, i) => (selected.includes(p.id) ? [i] : []))}
+        markupCount={fileAnnots === null ? null : fileAnnots + state.anns.filter(isMarkup).length}
+        build={buildForPrint}
+        onPrinted={(n) => {
+          setDialog(null);
+          notify({ message: n === 1 ? "Se envió 1 hoja a imprimir." : `Se enviaron ${n} hojas a imprimir.` });
+        }}
+        onError={(err) => {
+          console.error(err);
+          notify({ tone: "error", message: failMessage(err, "No se pudo preparar la impresión.") });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <PdfaDialog
+        open={dialog === "pdfa"}
+        password={!!state.doc.security}
+        attachments={attCount}
+        saving={saving}
+        onRemovePassword={() => {
+          dispatch({ type: "setDoc", patch: { security: null } });
+          notify({ message: "Se quitó la contraseña de la descarga.", action: { label: "Deshacer", run: () => dispatch({ type: "undo" }) } });
+        }}
+        onSave={() => {
+          // Closed first: what the download has to say (or offer) must not sit under the dialog.
+          setDialog(null);
+          void save("all", undefined, false, { pdfa: true });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <FlattenDialog
+        open={dialog === "flatten"}
+        form={flattenForm}
+        annots={!!state.doc.flattenAnnots}
+        formFields={formFields}
+        fileAnnots={fileAnnots}
+        notes={state.anns.filter((a) => a.kind === "note").length}
+        onClose={() => setDialog(null)}
+        onApply={({ form, annots }) => {
+          setDialog(null);
+          if (form !== flattenForm) {
+            setFlattenForm(form);
+            localStorage.setItem(FLATTEN_KEY, form ? "1" : "0");
+          }
+          if (annots !== !!state.doc.flattenAnnots) dispatch({ type: "setDoc", patch: { flattenAnnots: annots } });
+          notify({
+            message:
+              form || annots
+                ? `Al descargar se aplanará${form && annots ? "n el formulario y las anotaciones" : form ? " el formulario" : "n las notas y anotaciones"}.`
+                : "Al descargar nada se aplanará.",
+          });
+        }}
+      />
+      <BatesDialog
+        open={dialog === "bates"}
+        value={state.doc.bates ?? null}
+        header={state.doc.header}
+        doc={curPage && docs[curPage.docId]}
+        page={curPage}
+        index={curIndex}
+        total={pages.length}
+        onClose={() => setDialog(null)}
+        onApply={(bates) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { bates } });
+          notify({
+            message: bates ? `Numeración Bates lista: de ${batesCode(bates, 0)} a ${batesCode(bates, pages.length - 1)}.` : "Se quitó la numeración Bates.",
+          });
+        }}
+      />
       <SplitDialog
         open={dialog === "split"}
         pages={pages}
@@ -2333,6 +2615,16 @@ export default function App() {
       {input}
       {imagePicker}
       {dataPicker}
+      {comparePicker}
+      {comparison && (
+        <CompareView
+          comparison={comparison}
+          onClose={() => {
+            closeComparison(comparison);
+            setComparison(null);
+          }}
+        />
+      )}
       <DataDialog open={dialog === "data"} count={uniqueFields(formModel.all).filter((f) => f.kind !== "signature").length} onClose={() => setDialog(null)} onExport={exportData} />
       {overlays}
     </div>

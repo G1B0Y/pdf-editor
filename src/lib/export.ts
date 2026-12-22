@@ -29,13 +29,20 @@ import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
 import { NOTE_SIZE, type Ann, type Box, type LinkAnn, type NoteAnn, type TextAnn } from "../annotations/types";
 import { EMPTY_SETTINGS, type Bookmark, type DocSettings } from "../pages/types";
-import { headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
+import { batesLine, headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
 import { pageView } from "../pages/geometry";
 import { eraseText } from "../textedit/pdfPage";
 import { cleanPage, dropSignatureFields } from "../security/sanitize";
 import { encryptDocument } from "../security/encrypt";
 import type { Signer } from "../security/signature";
 import { editPageImages, type ImageEdit } from "../imageedit/content";
+import { flattenAnnotations } from "./flatten";
+import { mergeAttachments, readAttachments, writeAttachments } from "../deliver/attachments";
+import { makePdfA, type FontFace, type PdfaReport } from "../deliver/pdfa";
+
+/** The bundled Liberation faces, which measure like the standard PDF fonts. */
+const bundledFont = async (face: FontFace, bold: boolean, italic: boolean) =>
+  new Uint8Array(await (await fetch(fontUrl(builtinFile(face, bold, italic)))).arrayBuffer());
 import { addLink, pdfRect, readLinks, settleLinks, type FileLink } from "../links/links";
 import { cutLines, dropFields, dropUnreachable, redactPage, replaceWithPicture, touchesAny, type Raster } from "../security/redact";
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
@@ -47,7 +54,7 @@ import type { TextLine } from "../textedit/lines";
 import { displaySize } from "./pdf";
 import { STRIKE_AT, UNDERLINE_AT, arrowHead, bbox, coverBox, markLine, smoothPath } from "../annotations/geometry";
 import { stampFrame, stampLayout } from "../annotations/stamps";
-import { fontBytes } from "../annotations/fonts";
+import { builtinFile, fontBytes, fontUrl } from "../annotations/fonts";
 import { baselines, wrapText } from "../annotations/text";
 
 export type BuildResult = {
@@ -60,6 +67,10 @@ export type BuildResult = {
   signaturesDropped?: number;
   /** What making the file lighter took off, when it was asked for. */
   optimized?: OptimizeReport;
+  /** Annotations made part of the page, when flattening was asked for. */
+  flattened?: number;
+  /** What making the file PDF/A did and found, when it was asked for. */
+  pdfa?: PdfaReport;
 };
 
 /** A digital signature, the last thing done to the file. */
@@ -111,6 +122,10 @@ export type DocOptions = {
   sign?: SignRequest;
   /** Redraws pictures smaller (browser only): without it, only the rest of the file is made lighter. */
   codec?: Codec;
+  /** The moment written as the file's date (PDF/A); now when left out. */
+  now?: Date;
+  /** Where each page stands in the whole document, for page numbers when only some are built (printing). */
+  numbering?: { positions: number[]; total: number };
 };
 
 /** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
@@ -192,6 +207,7 @@ export async function buildPdf(
   const fieldsGone = new Set<string>();
   const redacted = { pages: 0, glyphs: 0, pictures: 0, dropped: 0 };
   let signaturesDropped = 0;
+  let flattened = 0;
   const sign = docOptions.sign;
   const signDate = sign?.date ?? new Date();
   let signWidget: { page: PDFPage; rect: [number, number, number, number] } | undefined;
@@ -205,6 +221,7 @@ export async function buildPdf(
   const decorFonts: DecorFonts = {};
   if (settings.header) decorFonts.header = await getFont({ font: settings.header.font, bold: false, italic: false } as TextAnn);
   if (settings.watermark?.text.trim()) decorFonts.watermark = await getFont({ font: "sans", bold: true, italic: false } as TextAnn);
+  if (settings.bates) decorFonts.bates = await getFont({ font: settings.bates.font, bold: settings.bates.bold, italic: false } as TextAnn);
 
   for (const [i, ref] of pages.entries()) {
     const n = taken.get(ref.docId) ?? 0;
@@ -288,14 +305,17 @@ export async function buildPdf(
       const covers = takeOutReplaced(copy, list, size.rotate);
       await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage, getOcrFont }, covers, hidden);
     }
+    if (settings.flattenAnnots) flattened += flattenAnnotations(copy);
     places.set(ref.id, { page: copy, matrix: spaceMatrix(copy, size.rotate), height: displaySize(size, 0).height, rotate: size.rotate });
     if (areas.length) redactAreas.set(ref.id, areas);
     // Cropping last: annotations are placed on the whole page.
     if (ref.crop) applyCrop(copy, size.rotate, ref.crop, displaySize(size, 0).height);
-    const facts = settings.header ? pageFacts(settings.header, i, pages.length, date, fileName) : null;
-    if (facts || decorFonts.watermark) {
+    // Printing some pages: each keeps the number it has in the whole document.
+    const at = docOptions.numbering?.positions[i] ?? i;
+    const facts = settings.header ? pageFacts(settings.header, at, docOptions.numbering?.total ?? pages.length, date, fileName) : null;
+    if (facts || decorFonts.watermark || decorFonts.bates) {
       const seen = pageView(size, ref.rotation, ref.crop).seen;
-      drawDecor(copy, size.rotate + ref.rotation, seen.width, seen.height, settings, facts, decorFonts);
+      drawDecor(copy, size.rotate + ref.rotation, seen.width, seen.height, settings, facts, decorFonts, at);
     }
     pageRefs.set(ref.id, copy.ref);
   }
@@ -313,6 +333,15 @@ export async function buildPdf(
   }
 
   writeOutline(out, settings.bookmarks, pageRefs);
+
+  // Files attached to the document: those of the files used, or the list as changed in Pliego.
+  // Hidden data taken out takes them out too.
+  if (!settings.cleanup?.attachments) {
+    const list =
+      settings.attachments ??
+      mergeAttachments(await Promise.all([...new Set(pages.map((p) => p.docId))].map(async (id) => readAttachments(await docs[id].lib).filter((x) => x.page === undefined))));
+    await writeAttachments(out, list);
+  }
 
   dropFields(out, fieldsGone);
   if (!form.flatten || flattenFailed) rebuildForm(out, [...sources.values()].filter(hasForm));
@@ -342,12 +371,21 @@ export async function buildPdf(
   await out.flush();
   dropUnreachable(out);
   const optimized = settings.optimize ? await optimize(out, settings.optimize, docOptions.codec ?? (async () => null)) : undefined;
+  // PDF/A last, on the finished file: a password cannot go with it.
+  const pdfa =
+    settings.pdfa && !settings.security
+      ? await makePdfA(out, { title: title, author: meta.author.trim(), subject: meta.subject.trim(), keywords, date: docOptions.now ?? new Date() }, bundledFont)
+      : undefined;
+  // What PDF/A took out (annotations, scripts) must not stay in the file unreferenced.
+  if (pdfa) dropUnreachable(out);
   const result = {
     ...(optimized ? { optimized } : {}),
     fontFallback,
     flattenFailed,
     ...(redacted.pages ? { redacted } : {}),
     ...(signaturesDropped ? { signaturesDropped } : {}),
+    ...(flattened ? { flattened } : {}),
+    ...(pdfa ? { pdfa } : {}),
   };
   if (settings.security) await encryptDocument(out, settings.security);
   // Encrypted or signed, every object stands on its own (the signature's place is found by its bytes).
@@ -591,10 +629,10 @@ function applyCrop(page: PDFPage, rotate: number, crop: Box, H: number) {
   for (const name of ["TrimBox", "BleedBox", "ArtBox"]) page.node.delete(PDFName.of(name));
 }
 
-type DecorFonts = { header?: PDFFont; watermark?: PDFFont };
+type DecorFonts = { header?: PDFFont; watermark?: PDFFont; bates?: PDFFont };
 
 /** Header, footer and watermark, drawn on the page as seen (after any crop and turn). */
-function drawDecor(page: PDFPage, rotate: number, W: number, H: number, settings: DocSettings, facts: PageFacts | null, fonts: DecorFonts) {
+function drawDecor(page: PDFPage, rotate: number, W: number, H: number, settings: DocSettings, facts: PageFacts | null, fonts: DecorFonts, index: number) {
   page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...spaceMatrix(page, rotate)));
   const wm = settings.watermark && fonts.watermark ? settings.watermark : null;
   if (wm) {
@@ -624,6 +662,12 @@ function drawDecor(page: PDFPage, rotate: number, W: number, H: number, settings
     for (const l of headerLines(header, facts, W, H, (t, s) => font.widthOfTextAtSize(safeText(font, t), s))) {
       page.drawText(safeText(font, l.text), { x: l.x, y: H - l.y, size: l.size, font, color: hex(header.color) });
     }
+  }
+  const bates = settings.bates;
+  if (bates && fonts.bates) {
+    const font = fonts.bates;
+    const l = batesLine(bates, index, W, H, (t, s) => font.widthOfTextAtSize(safeText(font, t), s));
+    if (l) page.drawText(safeText(font, l.text), { x: l.x, y: H - l.y, size: l.size, font, color: hex(bates.color) });
   }
   page.pushOperators(popGraphicsState());
 }

@@ -3,7 +3,7 @@ import type { PageRef, SourceDoc } from "../store";
 import { pageView } from "../pages/geometry";
 import { pageFacts } from "../pages/decor";
 import { DecorLayer } from "../pages/DecorLayer";
-import type { HeaderFooter, Watermark } from "../pages/types";
+import type { Bates, HeaderFooter, Watermark } from "../pages/types";
 import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
 import type { Ann } from "../annotations/types";
@@ -48,7 +48,7 @@ type Props = {
   /** Words found by the search, by page. */
   hits: Map<string, SearchMark[]>;
   /** Header, footer and watermark of the whole document, shown as they will print. */
-  decor: { header: HeaderFooter | null; watermark: Watermark | null; file: string; date: string };
+  decor: { header: HeaderFooter | null; watermark: Watermark | null; bates: Bates | null; file: string; date: string };
 };
 
 const EMPTY: Ann[] = [];
@@ -208,6 +208,8 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   scale={k}
                   header={decor.header}
                   watermark={decor.watermark}
+                  bates={decor.bates}
+                  index={i}
                   facts={facts}
                   fontsReady={fontsReady}
                 />
