@@ -1,4 +1,5 @@
-import { LINE_HEIGHT, type TextAnn } from "./types";
+import { LINE_HEIGHT, type CalloutAnn, type TextAnn } from "./types";
+import { CALLOUT_PAD } from "./shapes";
 import { fontMeta } from "./fonts";
 
 export function cssFont(a: Pick<TextAnn, "font" | "size" | "bold" | "italic">) {
@@ -72,3 +73,27 @@ export function layoutText(a: TextAnn, measure: (s: string) => number) {
   const width = a.w ?? Math.max(a.size * 0.5, ...lines.map(measure));
   return { lines, width, height: lines.length * a.size * (a.leading ?? LINE_HEIGHT), baselines: baselines(a, lines.length) };
 }
+
+/** A callout's words as a text box inside its frame, to lay out and draw them like any text. */
+export function calloutText(a: CalloutAnn): TextAnn {
+  return {
+    id: a.id,
+    pageId: a.pageId,
+    kind: "text",
+    x: a.x + CALLOUT_PAD,
+    y: a.y + CALLOUT_PAD,
+    w: Math.max(8, a.w - CALLOUT_PAD * 2),
+    text: a.text || " ",
+    font: "sans",
+    size: a.size,
+    bold: false,
+    italic: false,
+    color: CALLOUT_INK,
+  };
+}
+
+/** A callout's text is dark whatever its colour, which goes to the frame and the line. */
+export const CALLOUT_INK = "#1f1f1f";
+
+/** How tall a callout's frame is for its text. */
+export const calloutHeight = (a: CalloutAnn, measure: (s: string) => number) => layoutText(calloutText(a), measure).height + CALLOUT_PAD * 2;

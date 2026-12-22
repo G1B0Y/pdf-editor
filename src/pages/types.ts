@@ -109,6 +109,8 @@ export type DocSettings = {
   attachments?: Attachment[];
   /** The downloaded file is made PDF/A, to be archived. */
   pdfa?: boolean;
+  /** Layers shown or hidden by the user ("docId|12R": shown); the rest open as the file says. */
+  layers?: Record<string, boolean>;
 };
 
 export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };

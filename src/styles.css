@@ -889,6 +889,47 @@ kbd {
   gap: 10px;
 }
 
+/* Two pages side by side, like an open book: each pair meets in the middle. */
+.desk-column[data-layout="spread"],
+.desk-column[data-layout="cover"] {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  justify-content: center;
+  align-items: start;
+  column-gap: 8px;
+  row-gap: 16px;
+}
+/* The pair fills the width, so it keeps clear of the tool palette on the left. */
+@media (min-width: 600px) {
+  .desk-column[data-layout="spread"],
+  .desk-column[data-layout="cover"] {
+    padding-left: 88px;
+  }
+}
+.sheet-page[data-side="left"] {
+  grid-column: 1;
+  align-items: flex-end;
+}
+.sheet-page[data-side="right"] {
+  grid-column: 2;
+  align-items: flex-start;
+}
+
+/* Night: the page's drawing is turned light on dark; what Pliego adds on top keeps its colours. */
+.desk[data-night="true"] {
+  background-color: #1d222b;
+  --desk-line: rgb(255 255 255 / 0.03);
+}
+.desk[data-night="true"] .paper-page {
+  background: #16181d;
+}
+.desk[data-night="true"] .page-canvas {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+.desk[data-night="true"] .page-num {
+  color: #aab1bd;
+}
+
 .sheet-page[data-selected="true"] .paper-page {
   box-shadow: 0 0 0 2px var(--cyan), var(--shadow-paper);
 }
@@ -1787,8 +1828,29 @@ select.fm-input:not([multiple]) {
 .desk[data-tool="rect"] .ann-overlay,
 .desk[data-tool="ellipse"] .ann-overlay,
 .desk[data-tool="arrow"] .ann-overlay,
+.desk[data-tool="line"] .ann-overlay,
+.desk[data-tool="polygon"] .ann-overlay,
+.desk[data-tool="polyline"] .ann-overlay,
+.desk[data-tool="cloud"] .ann-overlay,
+.desk[data-tool="callout"] .ann-overlay,
+.desk[data-tool="distance"] .ann-overlay,
+.desk[data-tool="perimeter"] .ann-overlay,
+.desk[data-tool="area"] .ann-overlay,
 .desk[data-tool="ink"] .ann-overlay {
   cursor: crosshair;
+}
+/* The corners of a shape of many points are moved one by one: round, unlike the box's square handles. */
+.ann-handle.ann-vertex {
+  border-radius: 50%;
+  cursor: move;
+}
+/* While drawing point by point: the first point, where a click closes the shape. */
+.ann-close-target {
+  fill: #fff;
+  stroke: var(--cyan);
+}
+.ann-drawing {
+  pointer-events: none;
 }
 /* Over the page's text, a press chooses or marks it. */
 .desk .ann-overlay[data-over-text="true"] {
@@ -1859,6 +1921,94 @@ select.fm-input:not([multiple]) {
 
 .palette-btn:focus-visible .tip {
   transition-delay: 0ms;
+}
+
+/* A group of tools: a small corner says there are more; pressed again, they show beside it. */
+.palette-group {
+  position: relative;
+  display: block;
+}
+.palette-more {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-bottom: 4px solid currentColor;
+  opacity: 0.55;
+}
+.tip-hint {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+.palette-flyout {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  z-index: 40;
+  display: grid;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-surface);
+  background: var(--chrome);
+  box-shadow: var(--shadow-float);
+  transform: translateY(-50%);
+  animation: flyout-in var(--motion-150) var(--ease-out);
+}
+@keyframes flyout-in {
+  from {
+    opacity: 0;
+    transform: translate(-4px, -50%);
+  }
+}
+.palette-flyout-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--t-13);
+  text-align: left;
+  white-space: nowrap;
+}
+.palette-flyout-item svg {
+  color: var(--graphite);
+}
+.palette-flyout-item kbd {
+  margin-left: auto;
+  padding-left: 16px;
+  font: inherit;
+  font-size: var(--t-12);
+  color: var(--graphite);
+}
+.palette-flyout-item:hover,
+.palette-flyout-item:focus-visible {
+  background: var(--chrome-2);
+  outline: none;
+}
+.palette-flyout-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--cyan);
+}
+.palette-flyout-item[aria-checked="true"] {
+  background: var(--ink);
+  color: #fff;
+}
+.palette-flyout-item[aria-checked="true"] svg,
+.palette-flyout-item[aria-checked="true"] kbd {
+  color: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+  .palette-flyout {
+    animation: none;
+  }
 }
 
 /* ---------- Properties bar ---------- */
@@ -2221,6 +2371,18 @@ select.fm-input:not([multiple]) {
   .palette .tip {
     display: none;
   }
+  /* On a phone the palette runs along the bottom and scrolls: the list opens above it, fixed to the screen. */
+  .palette-flyout {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 72px;
+    min-width: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    transform: none;
+    animation: none;
+  }
   .propsbar {
     left: 8px;
     right: 8px;
@@ -2372,6 +2534,16 @@ select.fm-input:not([multiple]) {
 .search-hit[data-current="true"] {
   background: rgb(255 140 30 / 0.65);
   box-shadow: 0 0 0 1.5px #c2410c;
+}
+/* The sentence being read aloud: a calm band under the line, not a find. */
+.search-hit[data-tone="read"] {
+  background: rgb(40 170 200 / 0.22);
+  box-shadow: inset 0 -2px 0 rgb(11 122 150 / 0.8);
+  mix-blend-mode: multiply;
+}
+.desk[data-night="true"] .search-hit[data-tone="read"] {
+  mix-blend-mode: normal;
+  background: rgb(80 200 230 / 0.25);
 }
 
 .ann-note {
@@ -2766,6 +2938,19 @@ select.fm-input:not([multiple]) {
 .menu-item:disabled {
   color: var(--graphite);
   opacity: 0.6;
+}
+/* The state of a choice or a setting, at the end of its row. */
+.menu-check {
+  margin-left: auto;
+  padding-left: 16px;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: content-box;
+  background: no-repeat right center / 16px 16px;
+}
+.menu-item[aria-checked="true"] .menu-check {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b7a96' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
 
 /* ---------- Page dialogs ---------- */
@@ -4070,4 +4255,243 @@ select.fm-input:not([multiple]) {
   border-radius: var(--r-control);
   background: var(--chrome-2);
   font-size: var(--t-13);
+}
+
+/* ---------- Presentation ---------- */
+
+.present {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+.present:not([open]) {
+  display: none;
+}
+.present::backdrop {
+  background: #000;
+}
+.present[data-idle="true"] {
+  cursor: none;
+}
+.present-page {
+  display: block;
+  background: #fff;
+}
+.present-msg {
+  margin: 0;
+  font-size: var(--t-15);
+  color: #c9cdd4;
+}
+.present-bar {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: opacity var(--motion-300) var(--ease-out);
+}
+.present[data-idle="true"] .present-bar {
+  opacity: 0;
+}
+.present-count {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  font-size: var(--t-13);
+  font-variant-numeric: tabular-nums;
+}
+.present-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 0.3);
+  border-radius: var(--r-control);
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: var(--t-13);
+}
+.present-exit kbd {
+  font: inherit;
+  font-size: var(--t-12);
+  opacity: 0.7;
+}
+.present-exit:focus-visible {
+  outline: 2px solid var(--cyan-bright);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .present-bar {
+    transition: none;
+  }
+}
+
+/* ---------- Reading aloud ---------- */
+
+.readbar {
+  position: absolute;
+  bottom: 20px;
+  left: calc(var(--rail-w) + (100% - var(--rail-w)) / 2);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  padding: 4px 4px 4px 14px;
+  border-radius: var(--r-surface);
+  background: var(--ink);
+  color: #fff;
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+  animation: readbar-in var(--motion-200) var(--ease-out);
+}
+@keyframes readbar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+.readbar-where {
+  margin-right: 8px;
+  font-size: var(--t-13);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.readbar .icon-btn {
+  color: #fff;
+}
+.readbar .icon-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.12);
+}
+.readbar .icon-btn:disabled {
+  opacity: 0.4;
+}
+.readbar-play {
+  background: rgb(255 255 255 / 0.14);
+}
+.readbar-field select {
+  height: 32px;
+  margin: 0 2px;
+  padding: 0 8px;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  border-radius: var(--r-control);
+  background: transparent;
+  color: #fff;
+  font-size: var(--t-13);
+}
+.readbar-field option {
+  color: var(--ink);
+}
+.readbar-voice select {
+  max-width: 180px;
+}
+/* While pages are selected, their bar takes the bottom: the reading controls sit above it. */
+.app:has(.selbar[data-state="open"]) .readbar {
+  bottom: 84px;
+}
+/* Centred over the pages, not under a side panel. */
+.workspace[data-panel="true"] .readbar {
+  left: calc(var(--rail-w) + (100% - var(--rail-w) - var(--panel-w)) / 2);
+}
+/* On a narrow screen the tools are a bar at the bottom: the reading controls sit above it,
+   and at the top while a panel takes the bottom as a sheet (under the bar of properties, if it is up). */
+@media (max-width: 860px) {
+  .readbar {
+    bottom: 76px;
+  }
+  .app .workspace[data-panel="true"] .readbar {
+    top: 12px;
+    bottom: auto;
+  }
+  .app .workspace[data-panel="true"]:has(.propsbar) .readbar {
+    top: 68px;
+  }
+}
+@media (max-width: 640px) {
+  .readbar-where,
+  .readbar-voice {
+    display: none;
+  }
+  .readbar {
+    padding-left: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .readbar {
+    animation: none;
+  }
+}
+
+.pb-scale {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- Layers ---------- */
+
+.layers-hint {
+  margin: 0;
+  padding: 10px 16px 6px;
+  font-size: var(--t-12);
+  color: var(--graphite);
+  line-height: 1.45;
+}
+.layers-file-name {
+  margin: 10px 16px 2px;
+  font-size: var(--t-12);
+  font-weight: 600;
+  color: var(--graphite);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layers-list {
+  margin: 0;
+  padding: 4px 8px;
+  list-style: none;
+}
+.layer-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: var(--r-control);
+  font-size: var(--t-13);
+  cursor: pointer;
+}
+.layer-row:hover {
+  background: var(--chrome-2);
+}
+.layer-row input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+.layer-row svg {
+  flex: none;
+  color: var(--graphite);
+}
+.layer-row[data-on="false"] .layer-name {
+  color: var(--graphite);
+  text-decoration: line-through;
+  text-decoration-color: rgb(0 0 0 / 0.25);
+}
+.layer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

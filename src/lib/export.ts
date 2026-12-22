@@ -27,7 +27,7 @@ import {
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
-import { NOTE_SIZE, type Ann, type Box, type LinkAnn, type NoteAnn, type TextAnn } from "../annotations/types";
+import { LINE_HEIGHT, NOTE_SIZE, type Ann, type Box, type LinkAnn, type NoteAnn, type TextAnn } from "../annotations/types";
 import { EMPTY_SETTINGS, type Bookmark, type DocSettings } from "../pages/types";
 import { batesLine, headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
 import { pageView } from "../pages/geometry";
@@ -37,6 +37,8 @@ import { encryptDocument } from "../security/encrypt";
 import type { Signer } from "../security/signature";
 import { editPageImages, type ImageEdit } from "../imageedit/content";
 import { flattenAnnotations } from "./flatten";
+import { copyPagesWithLayers } from "../view/layers";
+import { choicesFor } from "../view/layerContext";
 import { mergeAttachments, readAttachments, writeAttachments } from "../deliver/attachments";
 import { makePdfA, type FontFace, type PdfaReport } from "../deliver/pdfa";
 
@@ -52,10 +54,11 @@ import { EMPTY_FORM, keyName, keySpace } from "../forms/model";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
 import { displaySize } from "./pdf";
-import { STRIKE_AT, UNDERLINE_AT, arrowHead, bbox, coverBox, markLine, smoothPath } from "../annotations/geometry";
+import { STRIKE_AT, UNDERLINE_AT, arrowHead, bbox, coverBox, markLine, measureSize, smoothPath } from "../annotations/geometry";
+import { CALLOUT_PAD, calloutKnee, cloudBump, cloudPath, endTicks, labelAt, measureLabel, polyPath } from "../annotations/shapes";
 import { stampFrame, stampLayout } from "../annotations/stamps";
 import { builtinFile, fontBytes, fontUrl } from "../annotations/fonts";
-import { baselines, wrapText } from "../annotations/text";
+import { CALLOUT_INK, baselines, calloutText, wrapText } from "../annotations/text";
 
 export type BuildResult = {
   bytes: Uint8Array;
@@ -200,7 +203,8 @@ export async function buildPdf(
         fileLinks.set(`${docId}:${i}`, []);
       }
     }
-    const copied = await out.copyPages(filled.pdf, indices);
+    // The file's layers come along, opening as the user left them shown or hidden.
+    const copied = await copyPagesWithLayers(out, filled.pdf, indices, choicesFor(docId, settings.layers));
     copies.set(docId, copied);
   }
   const taken = new Map<string, number>();
@@ -568,6 +572,75 @@ async function drawAnnotations(
       case "note":
         addNote(page, a, (x, y) => apply(matrix, x, Y(y)));
         break;
+      case "polygon":
+      case "polyline":
+      case "cloud": {
+        if (a.points.length < 2) break;
+        const closed = a.kind !== "polyline";
+        const d = a.kind === "cloud" && a.points.length > 2 ? cloudPath(a.points, cloudBump(a.width)) : polyPath(a.points, closed);
+        const filled = a.fill && closed;
+        page.drawSvgPath(d, {
+          x: 0,
+          y: H,
+          ...(filled ? { color: hex(a.color), opacity: 0.35 } : {}),
+          borderColor: hex(a.color),
+          borderWidth: a.width,
+          borderLineCap: LineCapStyle.Round,
+        });
+        break;
+      }
+      case "measure": {
+        if (a.points.length < 2) break;
+        const area = a.mode === "area";
+        page.drawSvgPath(polyPath(a.points, area), {
+          x: 0,
+          y: H,
+          ...(area ? { color: hex(a.color), opacity: 0.15 } : {}),
+          borderColor: hex(a.color),
+          borderWidth: a.width,
+          borderLineCap: LineCapStyle.Round,
+        });
+        if (a.mode === "distance") page.drawSvgPath(endTicks(a.points, Math.max(4, a.width * 3)), { x: 0, y: H, borderColor: hex(a.color), borderWidth: a.width });
+        const font = await load.getFont({ font: "sans", bold: true, italic: false } as TextAnn);
+        const chars = new Set(font.getCharacterSet());
+        const text = [...measureLabel(a.mode, a.points, a.scale)].map((ch) => (chars.has(ch.codePointAt(0)!) ? ch : "?")).join("");
+        const size = measureSize(a);
+        const at = labelAt(a.mode, a.points);
+        const lift = area ? 0 : size * 1.5 * 0.75;
+        const rad = (at.angle * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const cx = at.x + sin * lift;
+        const cy = at.y - cos * lift;
+        // Turned with the line: a point (dx, dy) from the label's centre, on the page (y down).
+        const turn = (dx: number, dy: number) => [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+        const tw = font.widthOfTextAtSize(text, size);
+        const bw = text.length * size * 0.56 + 8;
+        const bh = size * 1.5;
+        const corners = [turn(-bw / 2, -bh / 2), turn(bw / 2, -bh / 2), turn(bw / 2, bh / 2), turn(-bw / 2, bh / 2)];
+        page.drawSvgPath(polyPath(corners, true), { x: 0, y: H, color: rgb(1, 1, 1), opacity: 0.9, borderColor: hex(a.color), borderWidth: 0.75 });
+        const [ox, oy] = turn(-tw / 2, size * 0.36);
+        page.drawText(text, { x: ox, y: Y(oy), size, font, color: hex(a.color), rotate: degrees(-at.angle) });
+        break;
+      }
+      case "callout": {
+        const font = await load.getFont({ font: "sans", bold: false, italic: false } as TextAnn);
+        const chars = new Set(font.getCharacterSet());
+        const inner = calloutText(a);
+        const safe = [...a.text].map((ch) => (ch === "\n" || chars.has(ch.codePointAt(0)!) ? ch : "?")).join("");
+        const lines = wrapText(safe, inner.w, (t) => font.widthOfTextAtSize(t, a.size));
+        const base = baselines(inner, lines.length);
+        const h = lines.length * a.size * LINE_HEIGHT + CALLOUT_PAD * 2;
+        const knee = calloutKnee({ x: a.x, y: a.y, w: a.w, h }, a.tip);
+        const color = hex(a.color);
+        page.drawLine({ start: { x: a.tip[0], y: Y(a.tip[1]) }, end: { x: knee[0], y: Y(knee[1]) }, thickness: 1.25, color });
+        page.drawCircle({ x: a.tip[0], y: Y(a.tip[1]), size: 2, color });
+        page.drawRectangle({ x: a.x, y: Y(a.y + h), width: a.w, height: h, color: rgb(1, 1, 1), borderColor: color, borderWidth: 1.25 });
+        lines.forEach((line, i) => {
+          if (line) page.drawText(line, { x: inner.x, y: Y(inner.y + base[i]), size: a.size, font, color: hex(CALLOUT_INK) });
+        });
+        break;
+      }
       case "text": {
         const font = await load.getFont(a);
         const chars = new Set(font.getCharacterSet());

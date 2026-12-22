@@ -104,6 +104,8 @@ export type Action =
   /** Several annotations as one step: undone together. */
   | { type: "addAnns"; anns: Ann[] }
   | { type: "updateAnn"; ann: Ann }
+  /** Several annotations changed in one step (one undo). */
+  | { type: "updateAnns"; anns: Ann[] }
   | { type: "removeAnn"; id: string }
   /** A picture of the page goes back to how the file had it: the edit is dropped. */
   | { type: "restoreImage"; id: string }
@@ -289,6 +291,11 @@ export function reducer(state: State, action: Action): State {
       const anns = [...state.anns];
       anns[i] = action.ann;
       return commit(state, state.pages, { anns });
+    }
+    case "updateAnns": {
+      const byId = new Map(action.anns.map((a) => [a.id, a]));
+      if (!state.anns.some((a) => byId.has(a.id))) return state;
+      return commit(state, state.pages, { anns: state.anns.map((a) => byId.get(a.id) ?? a) });
     }
     case "removeAnn": {
       const gone = state.anns.find((a) => a.id === action.id);

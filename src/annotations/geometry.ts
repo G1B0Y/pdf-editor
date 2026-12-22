@@ -1,4 +1,41 @@
-import { NOTE_SIZE, type Ann, type Box, type SourceLine } from "./types";
+import { NOTE_SIZE, type Ann, type Box, type MeasureAnn, type SourceLine } from "./types";
+import { cloudReach, labelAt, measureLabel } from "./shapes";
+
+/** The box around points, without any thickness. */
+export function pointsBox(points: number[][]): Box {
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const [x, y] of points) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  if (!points.length) return { x: 0, y: 0, w: 0, h: 0 };
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** The type size of a measurement's label. */
+export const measureSize = (a: Pick<MeasureAnn, "width">) => 9 + a.width;
+
+/** Where a measurement's label sits, and how big it is (roughly, without turning it). */
+export function measureLabelBox(a: MeasureAnn): Box & { text: string; angle: number; size: number } {
+  const text = measureLabel(a.mode, a.points, a.scale);
+  const size = measureSize(a);
+  const at = labelAt(a.mode, a.points);
+  const w = text.length * size * 0.56 + 8;
+  const h = size * 1.5;
+  const turned = Math.abs(at.angle) > 45;
+  // Over the line it measures (a distance or a path), in the middle of an area.
+  const lift = a.mode === "area" ? 0 : h * 0.75;
+  const rad = (at.angle * Math.PI) / 180;
+  const cx = at.x + Math.sin(rad) * lift;
+  const cy = at.y - Math.cos(rad) * lift;
+  const [bw, bh] = turned ? [h, w] : [w, h];
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh, text, angle: at.angle, size };
+}
 
 /** The patch that hides one original line on screen (and in the PDF, where its text cannot be taken out). */
 export function coverBox(l: SourceLine): Box {
@@ -40,6 +77,17 @@ export function bbox(a: Ann, textSize?: { w: number; h: number }): Box {
     }
     case "note":
       return { x: a.x, y: a.y, w: NOTE_SIZE, h: NOTE_SIZE };
+    case "polygon":
+    case "polyline":
+    case "cloud": {
+      const b = pointsBox(a.points);
+      const pad = a.kind === "cloud" ? cloudReach(a.width) : a.width / 2;
+      return { x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 };
+    }
+    case "measure":
+      return union([pointsBox(a.points), measureLabelBox(a)]);
+    case "callout":
+      return union([{ x: a.x, y: a.y, w: a.w, h: a.h }, { x: a.tip[0], y: a.tip[1], w: 0, h: 0 }]);
     default:
       return { x: a.x, y: a.y, w: a.w, h: a.h };
   }
@@ -52,6 +100,13 @@ export function translate(a: Ann, dx: number, dy: number): Ann {
       return { ...a, x1: a.x1 + dx, y1: a.y1 + dy, x2: a.x2 + dx, y2: a.y2 + dy };
     case "ink":
       return { ...a, paths: a.paths.map((p) => p.map(([x, y]) => [x + dx, y + dy])) };
+    case "polygon":
+    case "polyline":
+    case "cloud":
+    case "measure":
+      return { ...a, points: a.points.map(([x, y]) => [x + dx, y + dy]) };
+    case "callout":
+      return { ...a, x: a.x + dx, y: a.y + dy, tip: [a.tip[0] + dx, a.tip[1] + dy] };
     case "highlight":
     case "underline":
     case "strike":
@@ -79,6 +134,15 @@ export function fitTo(a: Ann, from: Box, to: Box): Ann {
     case "note":
       // A note keeps its size: it only moves.
       return { ...a, x: to.x, y: to.y };
+    case "polygon":
+    case "polyline":
+    case "cloud":
+    case "measure":
+      return { ...a, points: a.points.map(([x, y]) => [mapX(x), mapY(y)]) };
+    case "callout": {
+      // The text box takes the new width; its height follows its text, and the tip moves with the whole.
+      return { ...a, x: mapX(a.x), y: mapY(a.y), w: Math.max(24, a.w * sx), tip: [mapX(a.tip[0]), mapY(a.tip[1])] };
+    }
     case "highlight":
     case "underline":
     case "strike":

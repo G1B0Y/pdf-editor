@@ -26,7 +26,7 @@ export function likelyPaper(locale: string): Paper {
 }
 
 /** What Pliego adds that counts as an annotation; text written and pictures placed are part of the page. */
-const MARKUP = new Set<Ann["kind"]>(["highlight", "underline", "strike", "rect", "ellipse", "arrow", "line", "ink", "note", "stamp"]);
+const MARKUP = new Set<Ann["kind"]>(["highlight", "underline", "strike", "rect", "ellipse", "arrow", "line", "ink", "note", "stamp", "polygon", "polyline", "cloud", "callout", "measure"]);
 export const isMarkup = (a: Ann) => MARKUP.has(a.kind);
 
 /** Takes the file's own annotations off its pages: form fields and links stay. */

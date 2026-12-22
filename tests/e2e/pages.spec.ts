@@ -108,7 +108,7 @@ test.describe("Insertar y duplicar páginas", () => {
 
   test("duplicar copia la página con sus anotaciones justo después", async ({ app, page }) => {
     await app.open("anexo.pdf");
-    await app.tool("Rectángulo").click();
+    await app.pickTool("Rectángulo");
     await app.drag([0.2, 0.3], [0.5, 0.4]);
     await page.keyboard.press("Escape");
     await page.locator(".thumb").first().click();

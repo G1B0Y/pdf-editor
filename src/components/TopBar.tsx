@@ -1,4 +1,4 @@
-import { LockKeyhole, Shrink, ChevronDown, Download, FileCog, FilePlus2, Keyboard, LayoutGrid, MessageSquareText, Minus, Plus, Redo2, Rows3, Search, Undo2, X } from "lucide-react";
+import { LockKeyhole, Shrink, ChevronDown, Download, Eye, FileCog, FilePlus2, Keyboard, LayoutGrid, MessageSquareText, Minus, Plus, Redo2, Rows3, Search, Undo2, X } from "lucide-react";
 import { Menu, type MenuItem } from "./Menu";
 import { IconButton } from "./IconButton";
 import { Wordmark } from "./Welcome";
@@ -31,6 +31,8 @@ type Props = {
   onComments: () => void;
   /** Tools for pages and the document as a whole. */
   docMenu: MenuItem[];
+  /** How the pages are shown to read: one or two at a time, at night, full screen. */
+  viewMenu: MenuItem[];
   /** The download is protected with a password or limits. */
   locked?: boolean;
   /** The download is made lighter. */
@@ -121,6 +123,20 @@ export function TopBar(p: Props) {
               <Plus size={18} aria-hidden="true" />
             </IconButton>
           </div>
+        )}
+
+        {p.view === "read" && (
+          <Menu
+            label="Ver"
+            className="view-menu"
+            items={p.viewMenu}
+            button={
+              <>
+                <Eye size={16} aria-hidden="true" />
+                <span className="hide-sm hide-md">Ver</span>
+              </>
+            }
+          />
         )}
 
         <div className="group">

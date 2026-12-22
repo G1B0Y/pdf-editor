@@ -49,14 +49,27 @@ type Props = {
   hits: Map<string, SearchMark[]>;
   /** Header, footer and watermark of the whole document, shown as they will print. */
   decor: { header: HeaderFooter | null; watermark: Watermark | null; bates: Bates | null; file: string; date: string };
+  layout?: Layout;
+  /** Pages drawn light on dark, for reading at night. */
+  night?: boolean;
 };
 
 const EMPTY: Ann[] = [];
 
 export type DeskHandle = { scrollTo: (id: string) => void };
 
+/** One page after another, or two side by side (like an open book, with the cover alone or not). */
+export type Layout = "single" | "spread" | "cover";
+
+/** Which side of the spread a page goes on. */
+export function spreadSide(layout: Layout, i: number): "left" | "right" | null {
+  if (layout === "single") return null;
+  const shifted = layout === "cover" ? i + 1 : i;
+  return shifted % 2 === 0 ? "left" : "right";
+}
+
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits, decor },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits, decor, layout = "single", night = false },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -130,6 +143,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
       aria-label="Vista de lectura"
       data-tool={control.tool}
       data-design={!!form.design}
+      data-night={night}
       onPointerDown={(e) => {
         // With the selection tool the page lets clicks through to its form fields; a click elsewhere drops the selection.
         const t = e.target as HTMLElement;
@@ -137,7 +151,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
           control.dispatch({ type: "selectAnn", id: null });
       }}
     >
-      <div className="desk-column" key={dealKey}>
+      <div className="desk-column" key={dealKey} data-layout={layout}>
         {pages.map((p, i) => {
           const doc = docs[p.docId];
           const v = pageView(doc.sizes[p.index], p.rotation, p.crop);
@@ -156,6 +170,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
               data-page={p.id}
               data-selected={sel.has(p.id)}
               data-deal={i < 4}
+              data-side={spreadSide(layout, i) ?? undefined}
               style={{ "--i": i } as React.CSSProperties}
             >
               <div className="paper paper-page" data-cropped={!!p.crop} style={{ width: w, height: h }}>

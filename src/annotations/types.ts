@@ -1,3 +1,4 @@
+import { PAPER_SCALE, type MeasureMode, type Scale } from "./shapes";
 /**
  * Annotations live in "page space": the page as it looks with its own /Rotate applied,
  * in PDF points, origin at the top-left. The user's extra rotation turns them with the page.
@@ -144,11 +145,56 @@ export type LinkAnn = Base &
     origin?: { rect: [number, number, number, number]; removed?: boolean };
   };
 
-export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn | NoteAnn | StampAnn | LinkAnn;
+/**
+ * Straight sides through points: open (a polyline), closed (a polygon), or closed with round bumps
+ * (a cloud, the mark that circles a change on a plan).
+ */
+export type PolyAnn = Base & {
+  kind: "polygon" | "polyline" | "cloud";
+  points: number[][];
+  color: string;
+  width: number;
+  fill: boolean;
+};
+
+/** A text box with a line pointing at what it is about. The box grows downwards with its text. */
+export type CalloutAnn = Base &
+  Box & {
+    kind: "callout";
+    /** Where the line points. */
+    tip: [number, number];
+    text: string;
+    size: number;
+    color: string;
+  };
+
+/** A measurement on the page: a distance between two points, the length of a path, or the area inside a shape. */
+export type MeasureAnn = Base & {
+  kind: "measure";
+  mode: MeasureMode;
+  points: number[][];
+  color: string;
+  width: number;
+  /** What a length on the paper stands for, when it was measured. */
+  scale: Scale;
+};
+
+export type Ann = TextAnn | ShapeAnn | MarkerAnn | LineAnn | InkAnn | ImageAnn | NoteAnn | StampAnn | LinkAnn | PolyAnn | CalloutAnn | MeasureAnn;
+
+/** Annotations drawn through points, which can be moved one by one. */
+export const hasPoints = (a: Ann): a is PolyAnn | MeasureAnn => a.kind === "polygon" || a.kind === "polyline" || a.kind === "cloud" || a.kind === "measure";
 export type AnnKind = Ann["kind"];
 
 export type Tool =
   | "select"
+  | "line"
+  | "polygon"
+  | "polyline"
+  | "cloud"
+  | "callout"
+  | "distance"
+  | "perimeter"
+  | "area"
   | "edittext"
   | "text"
   | "highlight"
@@ -192,6 +238,8 @@ export type ToolProps = {
   stampDate: boolean;
   /** Colour of new notes. */
   note: string;
+  /** The scale new measurements use. */
+  scale: Scale;
 };
 
 export const DEFAULT_PROPS: ToolProps = {
@@ -207,6 +255,7 @@ export const DEFAULT_PROPS: ToolProps = {
   stamp: "Aprobado",
   stampDate: true,
   note: "#f5c400",
+  scale: PAPER_SCALE,
 };
 
 /** Stamps ready to use, each in the colour its meaning usually has. */
@@ -281,4 +330,14 @@ export const TOOL_KEYS: Record<string, Tool> = {
   f: "signature",
   l: "stamp",
   k: "link",
+  p: "polygon",
+  m: "distance",
+  c: "callout",
 };
+
+/** Tools drawn by clicking point after point, finished with a double click, Enter, or a click on the first point. */
+export const POINT_TOOLS = ["polygon", "polyline", "cloud", "perimeter", "area"] as const;
+export type PointTool = (typeof POINT_TOOLS)[number];
+export const isPointTool = (t: Tool): t is PointTool => (POINT_TOOLS as readonly string[]).includes(t);
+/** The measuring tools, and what each measures. */
+export const MEASURE_TOOLS: Partial<Record<Tool, MeasureMode>> = { distance: "distance", perimeter: "perimeter", area: "area" };

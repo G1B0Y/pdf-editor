@@ -1,6 +1,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-export type MenuItem = { label: string; icon: ReactNode; run: () => void; disabled?: boolean; separatorBefore?: boolean };
+export type MenuItem = {
+  label: string;
+  icon: ReactNode;
+  run: () => void;
+  disabled?: boolean;
+  separatorBefore?: boolean;
+  /** One choice of several (radio) or a setting on or off (check): shown with its state. */
+  kind?: "radio" | "check";
+  checked?: boolean;
+};
+
+const ROLE = { radio: "menuitemradio", check: "menuitemcheckbox" } as const;
 
 type Props = {
   label: string;
@@ -20,7 +31,7 @@ export function Menu({ label, button, items, className }: Props) {
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
 
-  const entries = () => [...(list.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
+  const entries = () => [...(list.current?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]:not(:disabled)") ?? [])];
   const close = (focusButton = true) => {
     setOpen(false);
     if (focusButton) btn.current?.focus();
@@ -85,7 +96,8 @@ export function Menu({ label, button, items, className }: Props) {
             <div key={it.label} role="none" className="menu-row" data-sep={!!it.separatorBefore}>
               <button
                 type="button"
-                role="menuitem"
+                role={it.kind ? ROLE[it.kind] : "menuitem"}
+                aria-checked={it.kind ? !!it.checked : undefined}
                 className="menu-item"
                 disabled={it.disabled}
                 tabIndex={-1}
@@ -96,6 +108,7 @@ export function Menu({ label, button, items, className }: Props) {
               >
                 {it.icon}
                 {it.label}
+                {it.kind && <span className="menu-check" data-kind={it.kind} aria-hidden="true" />}
               </button>
             </div>
           ))}

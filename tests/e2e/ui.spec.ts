@@ -131,7 +131,7 @@ test.describe("En el móvil @mobile", () => {
 
   test("se anota con el dedo y se descarga", async ({ app, page }) => {
     await app.open("carta.pdf");
-    await page.getByRole("toolbar", { name: "Herramientas" }).getByRole("button", { name: "Rectángulo", exact: true }).tap();
+    await page.getByRole("toolbar", { name: "Herramientas" }).getByRole("button", { name: "Formas: Rectángulo", exact: true }).tap();
     const s = (await app.sheet().boundingBox())!;
     await page.touchscreen.tap(s.x + s.width / 2, s.y + s.height / 3);
     await expect(page.locator(".desk .ann-hit")).toHaveCount(1);

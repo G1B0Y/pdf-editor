@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { LayersContext } from "../view/layerContext";
 import type { SourceDoc } from "../store";
 import { renderPage } from "../lib/pdf";
 
@@ -32,7 +33,8 @@ export function PageCanvas({ doc, index, width, rotation = 0, cache = false }: P
   const [visible, setVisible] = useState(false);
   const [ready, setReady] = useState(false);
   const drawnWidth = useRef(0);
-  const key = `${doc.id}:${index}:${rotation}:${Math.round(width)}`;
+  const layers = useContext(LayersContext)[doc.id];
+  const key = `${doc.id}:${index}:${rotation}:${Math.round(width)}${layers ? `:${JSON.stringify(layers)}` : ""}`;
 
   // Only draw pages that are on screen or about to be.
   useEffect(() => {
@@ -62,7 +64,7 @@ export function PageCanvas({ doc, index, width, rotation = 0, cache = false }: P
     // While zooming, wait for the width to settle; the previous image stays, stretched, meanwhile.
     const delay = drawnWidth.current ? 140 : 0;
     const t = setTimeout(() => {
-      renderPage(doc.proxy, index, canvas, width, rotation, ctrl.signal)
+      renderPage(doc.proxy, index, canvas, width, rotation, ctrl.signal, layers)
         .then(async (ok) => {
           if (!ok) return;
           drawnWidth.current = width;
@@ -75,7 +77,7 @@ export function PageCanvas({ doc, index, width, rotation = 0, cache = false }: P
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [doc, index, width, rotation, visible, cache, key]);
+  }, [doc, index, width, rotation, visible, cache, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <canvas ref={ref} className="page-canvas" data-ready={ready} aria-hidden="true" />;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EyeOff, Bold, ClipboardCopy, Copy, Download, ExternalLink, Highlighter, ImageUp, Italic, Link2, MessageSquarePlus, Pencil, RotateCcw, ScanSearch, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
+import { EyeOff, Bold, ClipboardCopy, Copy, Download, ExternalLink, Highlighter, ImageUp, Italic, Link2, MessageSquarePlus, Pencil, RotateCcw, Ruler, ScanSearch, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { canUseLocalFonts, fontLabel, localId } from "./fonts";
 import { FONT_SIZES, INK_COLORS, MARKER_COLORS, NOTE_COLORS, STAMPS, WIDTHS, type AnnKind, type MarkKind, type ToolProps } from "./types";
@@ -12,6 +12,8 @@ export type TextActions = { copy: () => void; mark: (kind: MarkKind) => void; co
 /** What can be done with a selected picture: another in its place, save it, and for one of the page's own, undo the edit. */
 export type ImageActions = { replace: () => void; save: () => void; restore?: () => void };
 /** For the link tool: find the addresses written without a link; for a chosen link: change it, follow it. */
+/** For measurements: the scale they use, to change it, and for a distance, to set the scale from its real length. */
+export type MeasureActions = { scale: string; setScale: () => void; calibrate?: () => void; hint?: string };
 export type LinkActions = { detect: () => void; detecting: boolean; edit?: () => void; open?: () => void; where?: string; restore?: () => void };
 
 const OTHER_STAMP = "__other__";
@@ -35,12 +37,13 @@ type Props = {
   textActions?: TextActions;
   imageActions?: ImageActions;
   linkActions?: LinkActions;
+  measureActions?: MeasureActions;
 };
 
 const LOAD_LOCAL = "__load_local__";
 
 export function PropsBar(props: Props) {
-  const { ctx, values, selected, replacing, onPageText, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate, textActions, imageActions, linkActions } = props;
+  const { ctx, values, selected, replacing, onPageText, pageOcr, localFonts, onChange, onRequestLocalFonts, onDelete, onDuplicate, textActions, imageActions, linkActions, measureActions } = props;
   const { mounted, state } = usePresence(!!ctx);
   /** "Otro texto…" was chosen: the field stays open even while it holds a preset's word. */
   const [custom, setCustom] = useState(false);
@@ -53,7 +56,9 @@ export function PropsBar(props: Props) {
   const isMarker = ctx === "highlight";
   const isNote = ctx === "note";
   const marksText = ctx === "highlight" || ctx === "underline" || ctx === "strike";
-  const hasWidth = ctx === "rect" || ctx === "ellipse" || ctx === "arrow" || ctx === "line" || ctx === "ink";
+  const hasWidth =
+    ctx === "rect" || ctx === "ellipse" || ctx === "arrow" || ctx === "line" || ctx === "ink" || ctx === "polygon" || ctx === "polyline" || ctx === "cloud" || ctx === "measure";
+  const fillable = ctx === "rect" || ctx === "ellipse" || ctx === "polygon" || ctx === "cloud";
   // A stamp's colour comes with the stamp chosen; once placed it can be changed.
   const hasColor = ctx !== "image" && ctx !== "signature" && (ctx !== "stamp" || selected);
   const colors = isMarker ? MARKER_COLORS : isNote ? NOTE_COLORS : INK_COLORS;
@@ -327,7 +332,7 @@ export function PropsBar(props: Props) {
         </>
       )}
 
-      {(ctx === "rect" || ctx === "ellipse") && (
+      {fillable && (
         <>
           <span className="pb-sep" aria-hidden="true" />
           <div className="segmented-sm" role="radiogroup" aria-label="Estilo de la forma">
@@ -339,6 +344,43 @@ export function PropsBar(props: Props) {
             </button>
           </div>
         </>
+      )}
+
+      {ctx === "callout" && (
+        <>
+          <span className="pb-sep" aria-hidden="true" />
+          <label className="field">
+            <span className="sr-only">Tamaño del texto</span>
+            <select value={values.size} onChange={(e) => onChange({ size: Number(e.target.value) })} style={{ width: 64 }}>
+              {[...new Set([...FONT_SIZES.filter((x) => x <= 24), Math.min(values.size, 24)])].sort((a, b) => a - b).map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!selected && <span className="pb-hint pb-marker-hint">Pulsa lo que quieres señalar y arrastra hasta donde irá el texto.</span>}
+        </>
+      )}
+
+      {ctx === "measure" && measureActions && (
+        <>
+          <span className="pb-sep" aria-hidden="true" />
+          <button type="button" className="pb-text" onClick={measureActions.setScale} title="Cambiar la escala">
+            <Ruler size={16} aria-hidden="true" />
+            <span className="pb-scale">Escala {measureActions.scale}</span>
+          </button>
+          {measureActions.calibrate && (
+            <button type="button" className="pb-text" onClick={measureActions.calibrate}>
+              Calibrar…
+            </button>
+          )}
+          {measureActions.hint && <span className="pb-hint pb-marker-hint">{measureActions.hint}</span>}
+        </>
+      )}
+
+      {!selected && (ctx === "polygon" || ctx === "polyline" || ctx === "cloud") && (
+        <span className="pb-hint pb-marker-hint">Pulsa cada esquina. Para terminar, pulsa dos veces o Enter.</span>
       )}
 
       {ctx === "image" && selected && imageActions && (

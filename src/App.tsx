@@ -6,17 +6,17 @@ import { PdfOpenError, openPdf } from "./lib/pdf";
 import { buildPdf, downloadBytes, RedactionError, stripExt, type SignRequest } from "./lib/export";
 import { rasterizeRedacted } from "./security/raster";
 import { loadWritable } from "./lib/decrypt";
-import { modKey } from "./lib/presence";
+import { modKey, prefersReducedMotion } from "./lib/presence";
 import { fileSize, pagesLabel } from "./lib/format";
 import { CropMarks, Welcome } from "./components/Welcome";
 import { TopBar, type View } from "./components/TopBar";
 import { ThumbList } from "./components/ThumbList";
-import { Desk, type DeskHandle } from "./components/Desk";
+import { Desk, type DeskHandle, type Layout } from "./components/Desk";
 import { CloseDialog, PasswordDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
-import { DEFAULT_PROPS, NOTE_SIZE, REDACT_COLOR, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type LinkAnn, type MarkKind, type Tool, type ToolProps, type TextSel } from "./annotations/types";
+import { DEFAULT_PROPS, MEASURE_TOOLS, NOTE_SIZE, REDACT_COLOR, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type LinkAnn, type MarkKind, type MeasureAnn, type Tool, type ToolProps, type TextSel } from "./annotations/types";
 import type { LayerControl, SearchMark } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
-import { PropsBar, type LinkActions, type TextActions } from "./annotations/PropsBar";
+import { PropsBar, type LinkActions, type MeasureActions, type TextActions } from "./annotations/PropsBar";
 import { SearchBar } from "./search/SearchBar";
 import type { Hit } from "./search/search";
 import { CommentsPanel, commentItems } from "./components/CommentsPanel";
@@ -31,7 +31,7 @@ import { BATES_KEY, BatesDialog, CropDialog, HeaderDialog, PropertiesDialog, Spl
 import { partName, type Part } from "./pages/split";
 import type { MenuItem } from "./components/Menu";
 import { zipSync } from "fflate";
-import { BookMarked, Copy as CopyIcon, Crop, Droplets, Archive, GitCompareArrows, Hash, Layers, Printer, Paperclip, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
+import { BookMarked, Copy as CopyIcon, Crop, Droplets, Archive, BookOpen, Columns2, GitCompareArrows, Hash, Layers, Moon, Presentation as PresentationIcon, Printer, RectangleVertical, Volume2, Paperclip, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
 import { SecurityDialog } from "./security/SecurityDialog";
 import { HiddenDataDialog } from "./security/HiddenDataDialog";
 import { addFindings, hasSignatures, inspectPage, NO_FINDINGS, type Findings } from "./security/sanitize";
@@ -55,6 +55,12 @@ import { canvasCodec } from "./convert/codec";
 import { pdfaProblems } from "./deliver/pdfa";
 import { PdfaDialog } from "./deliver/PdfaDialog";
 import { CompareView } from "./compare/CompareView";
+import { Presentation } from "./view/Presentation";
+import { LayersPanel } from "./view/LayersPanel";
+import { choicesFor, LayersContext, readLayers, type Layer } from "./view/layerContext";
+import { ScaleDialog } from "./annotations/ScaleDialog";
+import { pathLength, scaleLabel, type Scale } from "./annotations/shapes";
+import { canSpeak, ReadAloud, type ReadMark } from "./view/ReadAloud";
 import { closeComparison, compareDocs, type Comparison } from "./compare/compare";
 import { PrintDialog } from "./deliver/PrintDialog";
 import { isMarkup, stripMarkup } from "./deliver/print";
@@ -84,6 +90,16 @@ import { loadBundledFonts, localFamilies, prepareLocalFont, requestLocalFonts } 
 const PROPS_KEY = "pliego.toolProps";
 
 const FLATTEN_KEY = "pliego.flattenForm";
+const VIEW_KEY = "pliego.view";
+/** How pages are laid out to read, and whether at night: remembered from one visit to the next. */
+function rememberedView(): { layout: Layout; night: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}");
+    return { layout: ["single", "spread", "cover"].includes(v.layout) ? v.layout : "single", night: v.night === true };
+  } catch {
+    return { layout: "single", night: false };
+  }
+}
 /** Ways a single download differs from the usual one. */
 type SaveOptions = { pdfa?: boolean };
 
@@ -138,6 +154,14 @@ const DRAW_TOOLS: Partial<Record<Tool, AnnKind>> = {
   note: "note",
   stamp: "stamp",
   link: "link",
+  line: "line",
+  polygon: "polygon",
+  polyline: "polyline",
+  cloud: "cloud",
+  callout: "callout",
+  distance: "measure",
+  perimeter: "measure",
+  area: "measure",
 };
 
 const stampMeasure = (t: string, size: number) => screenMeasure({ font: "sans", size, bold: true, italic: false })(t);
@@ -160,6 +184,19 @@ export default function App() {
   const [view, setView] = useState<View>("read");
   const [zoom, setZoom] = useState<number | "fit">("fit");
   const [deskWidth, setDeskWidth] = useState(800);
+  const [reading, setReading] = useState(rememberedView);
+  const setReadingView = useCallback((patch: Partial<{ layout: Layout; night: boolean }>) => {
+    setReading((r) => {
+      const next = { ...r, ...patch };
+      localStorage.setItem(VIEW_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+  /** The page reading aloud started at, while it reads; and the sentence being read. */
+  const [reader, setReader] = useState<{ start: number; key: number } | null>(null);
+  const [readMark, setReadMark] = useState<ReadMark | null>(null);
+  /** The page the presentation starts at, while it shows. */
+  const [presenting, setPresenting] = useState<number | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -185,22 +222,41 @@ export default function App() {
   const [textSel, setTextSel] = useState<TextSel | null>(null);
   const [showComments, setShowCommentsRaw] = useState(false);
   const [showBookmarks, setShowBookmarksRaw] = useState(false);
+  const [showLayers, setShowLayersRaw] = useState(false);
   // One side panel at a time.
   const setShowComments = useCallback((v: boolean | ((x: boolean) => boolean)) => {
     setShowCommentsRaw((cur) => {
       const next = typeof v === "function" ? v(cur) : v;
-      if (next) setShowBookmarksRaw(false);
+      if (next) {
+        setShowBookmarksRaw(false);
+        setShowLayersRaw(false);
+      }
+      return next;
+    });
+  }, []);
+  const setShowLayers = useCallback((v: boolean | ((x: boolean) => boolean)) => {
+    setShowLayersRaw((cur) => {
+      const next = typeof v === "function" ? v(cur) : v;
+      if (next) {
+        setShowBookmarksRaw(false);
+        setShowCommentsRaw(false);
+      }
       return next;
     });
   }, []);
   const setShowBookmarks = useCallback((v: boolean | ((x: boolean) => boolean)) => {
     setShowBookmarksRaw((cur) => {
       const next = typeof v === "function" ? v(cur) : v;
-      if (next) setShowCommentsRaw(false);
+      if (next) {
+        setShowCommentsRaw(false);
+        setShowLayersRaw(false);
+      }
       return next;
     });
   }, []);
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
+  /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
+  const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
   const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
@@ -224,6 +280,7 @@ export default function App() {
   const compareInput = useRef<HTMLInputElement>(null);
   /** Printing, for the keyboard (Ctrl P), which is set up before it. */
   const openPrintRef = useRef(() => {});
+  const startPresentationRef = useRef(() => {});
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [comparing, setComparing] = useState(false);
   const desk = useRef<DeskHandle>(null);
@@ -235,6 +292,29 @@ export default function App() {
   const hasDoc = Object.keys(state.docs).length > 0;
   const dirty = isDirty(state);
   const { pages, docs, selected } = state;
+
+  /* ---------- Layers ---------- */
+
+  const [layers, setLayers] = useState<Layer[]>([]);
+  // The open files' layers, read again when a file is added or closed.
+  useEffect(() => {
+    let gone = false;
+    Promise.all(Object.values(docs).map((d) => readLayers(d.id, d.proxy).catch(() => [] as Layer[]))).then((all) => {
+      if (!gone) setLayers(all.flat());
+    });
+    return () => {
+      gone = true;
+    };
+  }, [docs]);
+  const layerChoices = state.doc.layers;
+  const layersByDoc = useMemo(() => {
+    const m: Record<string, Record<string, boolean>> = {};
+    for (const id of Object.keys(docs)) {
+      const mine = choicesFor(id, layerChoices);
+      if (mine) m[id] = mine;
+    }
+    return m;
+  }, [docs, layerChoices]);
   const firstDoc =
     pages.map((p) => docs[p.docId]).find((d) => d && !d.blank) ?? (pages[0] ? docs[pages[0].docId] : Object.values(docs)[0]);
   const docName = firstDoc?.name ?? "";
@@ -1156,8 +1236,10 @@ export default function App() {
     else if ("color" in a) v.color = a.color;
     if (a.kind === "stamp") Object.assign(v, { stamp: a.label, stampDate: !!a.date });
     if ("width" in a && typeof a.width === "number") v.width = a.width;
-    if (a.kind === "rect" || a.kind === "ellipse") v.fill = a.fill;
+    if (a.kind === "rect" || a.kind === "ellipse" || a.kind === "polygon" || a.kind === "cloud") v.fill = a.fill;
     if (a.kind === "text") Object.assign(v, { font: a.font, size: a.size, bold: a.bold, italic: a.italic });
+    if (a.kind === "callout") v.size = a.size;
+    if (a.kind === "measure") v.scale = a.scale;
     return v;
   }, [selectedAnn, toolProps]);
 
@@ -1184,13 +1266,46 @@ export default function App() {
         const preset = STAMPS.find((x) => x.label === label);
         if (preset && STAMPS.some((x) => x.label === a.label && x.color === a.color)) n.color = preset.color;
       }
-      if (patch.width && (a.kind === "rect" || a.kind === "ellipse" || a.kind === "arrow" || a.kind === "line" || a.kind === "ink"))
-        n.width = patch.width;
-      if (patch.fill !== undefined && (a.kind === "rect" || a.kind === "ellipse")) n.fill = patch.fill;
+      if (patch.width && "width" in a) n.width = patch.width;
+      if (patch.fill !== undefined && (a.kind === "rect" || a.kind === "ellipse" || a.kind === "polygon" || a.kind === "cloud")) n.fill = patch.fill;
+      if (patch.size !== undefined && a.kind === "callout") n.size = Math.min(24, patch.size);
       if (a.kind === "text") for (const k of ["font", "size", "bold", "italic"] as const) if (patch[k] !== undefined) n[k] = patch[k];
       dispatch({ type: "updateAnn", ann: n as unknown as Ann });
     },
     [selectedAnn],
+  );
+
+  const measureActions = useMemo<MeasureActions>(() => {
+    const a = selectedAnn?.kind === "measure" ? selectedAnn : null;
+    const mode = a?.mode ?? MEASURE_TOOLS[tool];
+    return {
+      scale: scaleLabel(a?.scale ?? toolProps.scale),
+      setScale: () => setScaleDialog({ calibrating: null }),
+      calibrate: a?.mode === "distance" ? () => setScaleDialog({ calibrating: pathLength(a.points, false) }) : undefined,
+      hint: a
+        ? undefined
+        : mode === "distance"
+          ? "Arrastra de un punto a otro."
+          : mode === "area"
+            ? "Pulsa cada esquina; termina pulsando dos veces o en la primera."
+            : "Pulsa cada punto del recorrido; termina pulsando dos veces.",
+    };
+  }, [selectedAnn, tool, toolProps.scale]);
+
+  /** A new scale: for the next measurements, the one chosen, and the rest of the document's if asked. */
+  const applyScale = useCallback(
+    (scale: Scale, everywhere: boolean) => {
+      setScaleDialog(null);
+      setToolProps((p) => {
+        const next = { ...p, scale };
+        localStorage.setItem(PROPS_KEY, JSON.stringify(next));
+        return next;
+      });
+      const changed = state.anns.filter((a): a is MeasureAnn => a.kind === "measure" && (everywhere || a.id === selectedAnn?.id));
+      if (changed.length) dispatch({ type: "updateAnns", anns: changed.map((a) => ({ ...a, scale })) });
+      notify({ message: `Escala ${scaleLabel(scale)}.${changed.length > 1 ? ` Se actualizaron ${changed.length} medidas.` : ""}` });
+    },
+    [state.anns, selectedAnn, notify],
   );
 
   const askLocalFonts = useCallback(async () => {
@@ -1352,7 +1467,10 @@ export default function App() {
   }, [pages, docs]);
 
   const gutter = deskWidth < 600 ? 32 : 96;
-  const fitZoom = Math.min(1, Math.max(0.25, (deskWidth - gutter) / (maxPagePt * PX_PER_PT)));
+  // Side by side, two pages share the width (and the gap between them).
+  const across = reading.layout === "single" ? 1 : 2;
+  const spreadGutter = across > 1 && deskWidth >= 600 ? 40 : 0;
+  const fitZoom = Math.min(1, Math.max(0.25, (deskWidth - gutter - spreadGutter - (across - 1) * 8) / across / (maxPagePt * PX_PER_PT)));
   const effZoom = zoom === "fit" ? fitZoom : zoom;
   const scale = effZoom * PX_PER_PT;
 
@@ -1393,6 +1511,9 @@ export default function App() {
       } else if (mod && k === "s") {
         e.preventDefault();
         save("all");
+      } else if (e.key === "F5" && !mod) {
+        e.preventDefault();
+        startPresentationRef.current();
       } else if (mod && k === "p") {
         e.preventDefault();
         openPrintRef.current();
@@ -1514,8 +1635,22 @@ export default function App() {
       l.push({ rects: h.rects, current: i === currentHit });
       m.set(h.pageId, l);
     });
+    if (readMark) m.set(readMark.pageId, [...(m.get(readMark.pageId) ?? []), { rects: readMark.rects, current: false, tone: "read" }]);
     return m;
-  }, [hits, currentHit]);
+  }, [hits, currentHit, readMark]);
+
+  // The sentence read aloud stays in view: its page comes in, then the sentence, if it is off screen.
+  useEffect(() => {
+    if (!readMark) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(".search-hit[data-tone=read]");
+      if (!el) return desk.current?.scrollTo(readMark.pageId);
+      const r = el.getBoundingClientRect();
+      const box = document.querySelector(".desk")?.getBoundingClientRect();
+      if (box && (r.top < box.top + 40 || r.bottom > box.bottom - 80)) el.scrollIntoView({ block: "center", inline: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [readMark]);
 
   const showResults = useCallback((list: Hit[], at: number) => {
     setHits(list);
@@ -1856,6 +1991,18 @@ export default function App() {
   useEffect(() => {
     openPrintRef.current = openPrint;
   }, [openPrint]);
+  const readDone = useCallback((message: string, tone?: "error") => notify({ message, tone }), [notify]);
+  const closeReader = useCallback(() => setReader(null), []);
+  // Changing the pages (adding, moving, deleting) stops the reading: what was read no longer lines up.
+  useEffect(() => {
+    setReader(null);
+  }, [pages, view]);
+  const startPresentation = useCallback(() => {
+    if (pages.length) setPresenting(Math.max(0, pages.findIndex((p) => p.id === current)));
+  }, [pages, current]);
+  useEffect(() => {
+    startPresentationRef.current = startPresentation;
+  }, [startPresentation]);
 
   /** The pages as they print: the download, without password, reduction or PDF/A, numbered as in the whole document. */
   const buildForPrint = useCallback(
@@ -1903,6 +2050,32 @@ export default function App() {
     },
     [pages, comparing, buildForPrint, docName, notify],
   );
+
+  const viewMenu: MenuItem[] = [
+    { label: "Una página", icon: <RectangleVertical size={16} aria-hidden="true" />, kind: "radio", checked: reading.layout === "single", run: () => setReadingView({ layout: "single" }) },
+    { label: "Dos páginas", icon: <Columns2 size={16} aria-hidden="true" />, kind: "radio", checked: reading.layout === "spread", run: () => setReadingView({ layout: "spread" }) },
+    { label: "Dos páginas, con portada", icon: <BookOpen size={16} aria-hidden="true" />, kind: "radio", checked: reading.layout === "cover", run: () => setReadingView({ layout: "cover" }) },
+    { label: "Modo noche", icon: <Moon size={16} aria-hidden="true" />, kind: "check", checked: reading.night, run: () => setReadingView({ night: !reading.night }), separatorBefore: true },
+    {
+      label: layers.length ? `Capas (${layers.length})` : "Capas",
+      icon: <Layers size={16} aria-hidden="true" />,
+      kind: "check",
+      checked: showLayers,
+      disabled: !layers.length,
+      run: () => setShowLayers((v) => !v),
+      separatorBefore: true,
+    },
+    { label: "Presentación", icon: <PresentationIcon size={16} aria-hidden="true" />, run: startPresentation, separatorBefore: true },
+    {
+      label: reader ? "Dejar de leer en voz alta" : "Leer en voz alta",
+      icon: <Volume2 size={16} aria-hidden="true" />,
+      run: () => {
+        if (reader) return setReader(null);
+        if (!canSpeak()) return notify({ tone: "error", message: "Este navegador no puede leer en voz alta. Prueba con Chrome, Edge o Safari." });
+        setReader({ start: curIndex, key: Date.now() });
+      },
+    },
+  ];
 
   const targets = selected.length ? selected.length : 1;
   const docMenu: MenuItem[] = [
@@ -2134,6 +2307,7 @@ export default function App() {
 
   return (
     <FormValues.Provider value={formView}>
+    <LayersContext.Provider value={layersByDoc}>
     <div className="app" data-view={view}>
       <TopBar
         name={docName}
@@ -2163,9 +2337,10 @@ export default function App() {
         comments={{ open: showComments, count: comments.length }}
         onComments={() => setShowComments((v) => !v)}
         docMenu={docMenu}
+        viewMenu={viewMenu}
       />
 
-      <div className="workspace" data-panel={view === "read" && (showComments || showBookmarks || (designing && showFieldPanel))} data-search={view === "read" && searchOpen}>
+      <div className="workspace" data-panel={view === "read" && (showComments || showBookmarks || showLayers || (designing && showFieldPanel))} data-search={view === "read" && searchOpen}>
         {pages.length === 0 ? (
           <div className="desk desk-empty">
             <div className="empty">
@@ -2214,7 +2389,21 @@ export default function App() {
               fontsReady={fontsReady}
               hits={hitsByPage}
               decor={decor}
+              layout={reading.layout}
+              night={reading.night}
             />
+            {reader && view === "read" && (
+              <ReadAloud
+                key={reader.key}
+                pages={pages}
+                docs={docs}
+                ocr={state.ocr}
+                start={Math.min(reader.start, pages.length - 1)}
+                onMark={setReadMark}
+                onDone={readDone}
+                onClose={closeReader}
+              />
+            )}
             <FormBar
               open={!designing && !propsCtx && formFields > 0}
               onDesign={startDesign}
@@ -2256,6 +2445,7 @@ export default function App() {
               <ToolPalette tool={tool} onTool={chooseTool} />
             )}
             <PropsBar
+              measureActions={measureActions}
               ctx={designing ? null : propsCtx}
               values={propsValues}
               selected={!!selectedAnn}
@@ -2299,6 +2489,14 @@ export default function App() {
                 setShowComments(false);
                 setNoteFocus(null);
               }}
+            />
+            <LayersPanel
+              open={showLayers}
+              layers={layers}
+              choices={state.doc.layers ?? {}}
+              names={Object.fromEntries(Object.values(docs).map((d) => [d.id, d.name]))}
+              onChange={(c) => dispatch({ type: "setDoc", patch: { layers: Object.keys(c).length ? c : undefined } })}
+              onClose={() => setShowLayers(false)}
             />
             <BookmarksPanel
               open={showBookmarks}
@@ -2616,6 +2814,30 @@ export default function App() {
       {imagePicker}
       {dataPicker}
       {comparePicker}
+      <ScaleDialog
+        open={!!scaleDialog}
+        value={(selectedAnn?.kind === "measure" ? selectedAnn.scale : null) ?? toolProps.scale}
+        calibrating={scaleDialog?.calibrating ?? null}
+        others={state.anns.filter((a) => a.kind === "measure" && a.id !== selectedAnn?.id).length}
+        onApply={applyScale}
+        onClose={() => setScaleDialog(null)}
+      />
+      {presenting !== null && (
+        <Presentation
+          start={presenting}
+          build={() =>
+            buildForPrint(
+              pages.map((_, i) => i),
+              true,
+            )
+          }
+          onClose={(at) => {
+            setPresenting(null);
+            const id = pages[at]?.id;
+            if (id) requestAnimationFrame(() => desk.current?.scrollTo(id));
+          }}
+        />
+      )}
       {comparison && (
         <CompareView
           comparison={comparison}
@@ -2628,6 +2850,7 @@ export default function App() {
       <DataDialog open={dialog === "data"} count={uniqueFields(formModel.all).filter((f) => f.kind !== "signature").length} onClose={() => setDialog(null)} onExport={exportData} />
       {overlays}
     </div>
+    </LayersContext.Provider>
     </FormValues.Provider>
   );
 }

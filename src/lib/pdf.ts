@@ -1,3 +1,4 @@
+import { layerConfig } from "../view/layerContext";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -94,6 +95,8 @@ export async function renderPage(
   cssWidth: number,
   extraRotation: number,
   signal: AbortSignal,
+  /** Layers shown or hidden, by group id; left out: as the file opens. */
+  layers?: Record<string, boolean>,
 ) {
   await acquire(signal);
   let task: RenderTask | null = null;
@@ -116,7 +119,14 @@ export async function renderPage(
     off.height = Math.floor(viewport.height);
     if (signal.aborted) return false;
     // Form fields are drawn by Pliego on top of the page, with the values being typed.
-    task = page.render({ canvas: off, viewport, annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS });
+    const config = await layerConfig(proxy, layers);
+    if (signal.aborted) return false;
+    task = page.render({
+      canvas: off,
+      viewport,
+      annotationMode: pdfjs.AnnotationMode.ENABLE_FORMS,
+      ...(config ? { optionalContentConfigPromise: Promise.resolve(config) } : {}),
+    });
     await task.promise;
     if (signal.aborted) return false;
     canvas.width = off.width;

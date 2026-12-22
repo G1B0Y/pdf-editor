@@ -74,6 +74,19 @@ export class App {
     return this.page.getByRole("toolbar", { name: "Herramientas" }).getByRole("button", { name, exact: true });
   }
 
+  /** Chooses a tool, also one inside a group (Formas, Medir): the group's button, then its list. */
+  async pickTool(name: string) {
+    const bar = this.page.getByRole("toolbar", { name: "Herramientas" });
+    const direct = bar.getByRole("button", { name, exact: true });
+    if (await direct.count()) return direct.click();
+    const group = ["Distancia", "Perímetro", "Área"].includes(name) ? "Medir" : "Formas";
+    const btn = bar.getByRole("button", { name: new RegExp(`^${group}: `) });
+    if ((await btn.getAttribute("aria-pressed")) !== "true") await btn.click();
+    if ((await btn.getAttribute("aria-label")) === `${group}: ${name}`) return;
+    await btn.click();
+    await this.page.getByRole("menu", { name: group }).getByRole("menuitemradio", { name, exact: true }).click();
+  }
+
   sheet(n = 0): Locator {
     return this.page.locator(".desk .sheet-page").nth(n);
   }

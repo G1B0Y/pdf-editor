@@ -67,7 +67,7 @@ test.describe("Anotar", () => {
       ["Dibujar", [0.6, 0.5], [0.8, 0.7]],
     ];
     for (const [tool, from, to] of shapes) {
-      await app.tool(tool).click();
+      await app.pickTool(tool);
       await app.drag(from, to);
     }
     // Highlighter and pen stay on for the next stroke; Escape goes back to selecting.
