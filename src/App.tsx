@@ -37,7 +37,10 @@ import { MoreHorizontal, ListChecks, MessageSquareShare, MessageSquarePlus } fro
 import { Menu } from "./components/Menu";
 import { SummaryDialog } from "./review/SummaryDialog";
 import { BatchDialog } from "./batch/BatchDialog";
-import { Files } from "lucide-react";
+import { Accessibility, Files } from "lucide-react";
+import { AccessDialog } from "./access/AccessDialog";
+import { inspectAccess, type AccessFacts } from "./access/check";
+import type { Access } from "./pages/types";
 import { buildSummary, type SummaryMode } from "./review/summary";
 import { importXfdf, pageSpaces, readXfdf, writeXfdf, XfdfError } from "./review/xfdf";
 import { BookMarked, Copy as CopyIcon, Crop, Droplets, Archive, BookOpen, Columns2, GitCompareArrows, Hash, Layers, Moon, Presentation as PresentationIcon, Printer, RectangleVertical, Volume2, Paperclip, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
@@ -266,7 +269,7 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
   /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
   const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -1823,7 +1826,7 @@ export default function App() {
           docs,
           state.anns,
           { fields: { ...state.fields, ...formModel.computed }, flatten: true, ocr: state.ocr },
-          { settings: { ...state.doc, flattenAnnots: true, threads: undefined, security: null, pdfa: false, optimize: null, attachments: [] }, rasterize },
+          { settings: { ...state.doc, flattenAnnots: true, threads: undefined, security: null, pdfa: false, optimize: null, attachments: [], access: null }, rasterize },
         );
         const libs = new Map<string, Awaited<SourceDoc["lib"]>>();
         for (const id of new Set(pages.map((p) => p.docId))) libs.set(id, await docs[id].lib);
@@ -1848,6 +1851,51 @@ export default function App() {
       }
     },
     [pages, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, rasterize, comments, docName, notify],
+  );
+
+  /* ---------- Accessibility ---------- */
+
+  const [accessRead, setAccessRead] = useState<{ facts: AccessFacts; bytes: Uint8Array } | null>(null);
+  /** Builds the document as it downloads (without tags, password or PDF/A) and reads what a screen reader would get. */
+  const readAccess = useCallback(async () => {
+    const { bytes } = await buildPdf(
+      pages,
+      docs,
+      state.anns,
+      { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
+      { settings: { ...state.doc, access: null, security: null, pdfa: false, optimize: null }, rasterize, author },
+    );
+    const { PDFDocument } = await import("pdf-lib");
+    return { facts: inspectAccess(await PDFDocument.load(bytes)), bytes };
+  }, [pages, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, flattenForm, rasterize, author]);
+  const readAccessRef = useRef(readAccess);
+  readAccessRef.current = readAccess;
+  // Read when the dialog opens, and again once text is recognized from it.
+  useEffect(() => {
+    if (dialog !== "access") return;
+    let live = true;
+    setAccessRead(null);
+    readAccessRef
+      .current()
+      .then((r) => live && setAccessRead(r))
+      .catch((err) => {
+        console.error(err);
+        if (!live) return;
+        setDialog(null);
+        notify({ tone: "error", message: "No se pudo revisar el documento. Vuelve a intentarlo." });
+      });
+    return () => {
+      live = false;
+    };
+  }, [dialog, state.ocr, notify]);
+
+  const applyAccess = useCallback(
+    (access: Access, title: string) => {
+      dispatch({ type: "setDoc", patch: { access, meta: { ...state.doc.meta, title } } });
+      setDialog(null);
+      notify({ message: "Listo: el PDF se descargará preparado para lectores de pantalla." });
+    },
+    [state.doc.meta, notify],
   );
 
   const commentTools: MenuItem[] = [
@@ -2277,6 +2325,7 @@ export default function App() {
       separatorBefore: true,
     },
     { label: "Exportar como Word, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
+    { label: "Accesibilidad…", icon: <Accessibility size={16} aria-hidden="true" />, run: () => setDialog("access") },
     { label: "Procesar varios PDF…", icon: <Files size={16} aria-hidden="true" />, run: () => setDialog("batch") },
     { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
     { label: "Guardar como PDF/A…", icon: <Archive size={16} aria-hidden="true" />, run: () => setDialog("pdfa") },
@@ -2878,6 +2927,22 @@ export default function App() {
           // Closed first: what the download has to say (or offer) must not sit under the dialog.
           setDialog(null);
           void save("all", undefined, false, { pdfa: true });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <AccessDialog
+        open={dialog === "access"}
+        facts={accessRead?.facts ?? null}
+        bytes={accessRead?.bytes ?? null}
+        current={state.doc.access ?? null}
+        title={state.doc.meta.title || accessRead?.facts.title || stripExt(docName)}
+        ocrBusy={ocrRunning}
+        onOcr={(list) => runOcr(list.map((i) => ({ docId: pages[i].docId, index: pages[i].index })))}
+        onApply={applyAccess}
+        onRemove={() => {
+          dispatch({ type: "setDoc", patch: { access: null } });
+          setDialog(null);
+          notify({ message: "El PDF se descargará sin etiquetas de accesibilidad." });
         }}
         onClose={() => setDialog(null)}
       />

@@ -113,7 +113,12 @@ export type DocSettings = {
   layers?: Record<string, boolean>;
   /** Answers, review status and check marks added to the file's own comments, by comment key ("docId:12R"). */
   threads?: Record<string, Thread>;
+  /** The downloaded file is tagged for screen readers: reading order, language, picture descriptions. */
+  access?: Access | null;
 };
+
+/** How the document is made accessible: its language, and what each picture shows (null: it only decorates), by picture key. */
+export type Access = { lang: string; alts: Record<string, string | null> };
 
 export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };
 

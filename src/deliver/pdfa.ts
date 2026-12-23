@@ -50,7 +50,15 @@ export type PdfaReport = {
   annotsRemoved: number;
 };
 
-export type PdfaMeta = { title: string; author: string; subject: string; keywords: string[]; date: Date };
+export type PdfaMeta = {
+  title: string;
+  author: string;
+  subject: string;
+  keywords: string[];
+  date: Date;
+  /** The file also meets PDF/UA (accessible): the metadata says so. */
+  ua?: boolean;
+};
 
 /* ---------- Colour profile ---------- */
 
@@ -210,6 +218,40 @@ function embedStandIn(ctx: PDFDocument["context"], font: PDFDict, bytes: Uint8Ar
   font.set(PDFName.of("FontDescriptor"), ctx.register(descriptor));
   if (enc instanceof PDFDict) enc.set(PDFName.of("BaseEncoding"), PDFName.of("WinAnsiEncoding"));
   else font.set(PDFName.of("Encoding"), PDFName.of("WinAnsiEncoding"));
+}
+
+/**
+ * Puts inside the file the standard fonts it only names (Helvetica, Times, Courier), with bundled
+ * faces that measure the same. Returns those put in, and the names of others missing that cannot be.
+ */
+export async function embedStandardFonts(doc: PDFDocument, loadFont: FontLoader) {
+  const ctx = doc.context;
+  const fonts = new Set<PDFDict>();
+  for (const res of resourceDicts(doc)) {
+    const d = res.lookup(PDFName.of("Font"));
+    if (!(d instanceof PDFDict)) continue;
+    for (const [, v] of d.entries()) {
+      const f = ctx.lookup(v);
+      if (f instanceof PDFDict) fonts.add(f);
+    }
+  }
+  const missing = new Set<string>();
+  const done: string[] = [];
+  for (const f of fonts) {
+    if (embedded(f)) continue;
+    const base = f.lookup(PDFName.of("BaseFont"));
+    const name = base instanceof PDFName ? base.decodeText() : "sin nombre";
+    const sub = f.lookup(PDFName.of("Subtype"));
+    const simple = sub === PDFName.of("Type1") || sub === PDFName.of("TrueType") || sub === PDFName.of("MMType1");
+    const s = simple ? standIn(name) : null;
+    if (!s) {
+      missing.add(name.replace(/^[A-Z]{6}\+/, ""));
+      continue;
+    }
+    embedStandIn(ctx, f, await loadFont(s.face, s.bold, s.italic));
+    done.push(name);
+  }
+  return { embedded: done, missing: [...missing] };
 }
 
 function embedded(font: PDFDict): boolean {
@@ -452,16 +494,46 @@ function fixAnnotations(doc: PDFDocument, clips: PDFRef[]): number {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const isoDate = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 
-export function xmpPacket(meta: PdfaMeta, part: 2 | 3): string {
+/** The file's metadata: PDF/A when part is given, PDF/UA when meta.ua. */
+export function xmpPacket(meta: PdfaMeta, part: 2 | 3 | null): string {
   const alt = (v: string) => `<rdf:Alt><rdf:li xml:lang="x-default">${esc(v)}</rdf:li></rdf:Alt>`;
   const date = isoDate(meta.date);
   return `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+${
+  part
+    ? `<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
 <pdfaid:part>${part}</pdfaid:part>
 <pdfaid:conformance>B</pdfaid:conformance>
-</rdf:Description>
+</rdf:Description>`
+    : ""
+}
+${
+  meta.ua
+    ? `<rdf:Description rdf:about="" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">
+<pdfuaid:part>1</pdfuaid:part>
+</rdf:Description>`
+    : ""
+}
+${
+  // PDF/A accepts only the properties it knows, or those the file declares: PDF/UA's is declared.
+  meta.ua && part
+    ? `<rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">
+<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource">
+<pdfaSchema:schema>PDF/UA Universal Accessibility Schema</pdfaSchema:schema>
+<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>
+<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>
+<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType="Resource">
+<pdfaProperty:name>part</pdfaProperty:name>
+<pdfaProperty:valueType>Integer</pdfaProperty:valueType>
+<pdfaProperty:category>internal</pdfaProperty:category>
+<pdfaProperty:description>Part of ISO 14289 the file follows</pdfaProperty:description>
+</rdf:li></rdf:Seq></pdfaSchema:property>
+</rdf:li></rdf:Bag></pdfaExtension:schemas>
+</rdf:Description>`
+    : ""
+}
 <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:format>application/pdf</dc:format>
 ${meta.title ? `<dc:title>${alt(meta.title)}</dc:title>` : ""}
@@ -498,31 +570,10 @@ export async function makePdfA(doc: PDFDocument, meta: PdfaMeta, loadFont: FontL
   if (ctx.trailerInfo.Encrypt) problems.push({ kind: "encrypted" });
 
   // Fonts: the standard ones go inside, measured the same; any other missing one is a problem.
-  const fonts = new Set<PDFDict>();
-  for (const res of resourceDicts(doc)) {
-    const d = res.lookup(PDFName.of("Font"));
-    if (!(d instanceof PDFDict)) continue;
-    for (const [, v] of d.entries()) {
-      const f = ctx.lookup(v);
-      if (f instanceof PDFDict) fonts.add(f);
-    }
-  }
-  const missing = new Set<string>();
-  for (const f of fonts) {
-    if (embedded(f)) continue;
-    const base = f.lookup(PDFName.of("BaseFont"));
-    const name = base instanceof PDFName ? base.decodeText() : "sin nombre";
-    const sub = f.lookup(PDFName.of("Subtype"));
-    const simple = sub === PDFName.of("Type1") || sub === PDFName.of("TrueType") || sub === PDFName.of("MMType1");
-    const s = simple ? standIn(name) : null;
-    if (!s) {
-      missing.add(name.replace(/^[A-Z]{6}\+/, ""));
-      continue;
-    }
-    embedStandIn(ctx, f, await loadFont(s.face, s.bold, s.italic));
-    fontsEmbedded.push(name);
-  }
+  const { embedded: done, missing } = await embedStandardFonts(doc, loadFont);
+  fontsEmbedded.push(...done);
   for (const name of missing) problems.push({ kind: "font", name });
+
 
   // Colours for printing presses cannot be read without a profile of their own.
   let cmyk = false;

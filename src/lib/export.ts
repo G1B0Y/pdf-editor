@@ -15,6 +15,8 @@ import {
   degrees,
   popGraphicsState,
   pushGraphicsState,
+  beginMarkedContent,
+  endMarkedContent,
   rgb,
   beginText,
   endText,
@@ -42,7 +44,7 @@ import { annotRefMap, blankAppearance, onPage, writeThread } from "../review/wri
 import { hasThread } from "../review/threads";
 import { choicesFor } from "../view/layerContext";
 import { mergeAttachments, readAttachments, writeAttachments } from "../deliver/attachments";
-import { makePdfA, type FontFace, type PdfaReport } from "../deliver/pdfa";
+import { embedStandardFonts, makePdfA, xmpPacket, type FontFace, type PdfaReport } from "../deliver/pdfa";
 
 /** The bundled Liberation faces, which measure like the standard PDF fonts. */
 const bundledFont = async (face: FontFace, bold: boolean, italic: boolean) =>
@@ -52,6 +54,7 @@ import { cutLines, dropFields, dropUnreachable, redactPage, replaceWithPicture, 
 import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import { calcOrder, writeFields, type FieldPlace } from "../forms/write";
 import { optimize, type Codec, type OptimizeReport } from "../convert/optimize";
+import { tagDocument, type TagReport } from "../access/tag";
 import { EMPTY_FORM, keyName, keySpace } from "../forms/model";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
@@ -76,6 +79,8 @@ export type BuildResult = {
   flattened?: number;
   /** What making the file PDF/A did and found, when it was asked for. */
   pdfa?: PdfaReport;
+  /** What was tagged for screen readers, when that was asked for. */
+  tagged?: TagReport;
 };
 
 /** A digital signature, the last thing done to the file. */
@@ -382,7 +387,8 @@ export async function buildPdf(
 
   const meta = settings.meta;
   const title = meta.title.trim() || (settings.cleanup?.meta ? "" : fileName);
-  if (title) out.setTitle(title, { showInWindowTitleBar: !!meta.title.trim() });
+  // An accessible file is announced by its title, not its file name.
+  if (title) out.setTitle(title, { showInWindowTitleBar: !!meta.title.trim() || !!settings.access });
   if (meta.author.trim()) out.setAuthor(meta.author.trim());
   if (meta.subject.trim()) out.setSubject(meta.subject.trim());
   const keywords = meta.keywords.split(/[,;]/).map((k) => k.trim()).filter(Boolean);
@@ -399,13 +405,25 @@ export async function buildPdf(
   const sig = sign ? await import("../security/signature") : null;
   if (sign && sig) sig.addSignatureField(out, { signer: sign.signer, reason: sign.reason, location: sign.location, widget: signWidget, date: signDate });
   await out.flush();
+  // Tagged once everything is on the pages, and before pictures are made lighter (their key is what they are).
+  const tagged = settings.access ? tagDocument(out, { alts: settings.access.alts, lang: settings.access.lang }) : undefined;
+  if (tagged) {
+    // A screen reader needs the letters' shapes to know them: standard fonts the file only names go inside.
+    const { missing } = await embedStandardFonts(out, bundledFont);
+    tagged.conforms = !missing.length && !tagged.figuresWithoutAlt && !!title;
+  }
   dropUnreachable(out);
   const optimized = settings.optimize ? await optimize(out, settings.optimize, docOptions.codec ?? (async () => null)) : undefined;
   // PDF/A last, on the finished file: a password cannot go with it.
   const pdfa =
     settings.pdfa && !settings.security
-      ? await makePdfA(out, { title: title, author: meta.author.trim(), subject: meta.subject.trim(), keywords, date: docOptions.now ?? new Date() }, bundledFont)
+      ? await makePdfA(out, { title: title, author: meta.author.trim(), subject: meta.subject.trim(), keywords, date: docOptions.now ?? new Date(), ua: tagged?.conforms }, bundledFont)
       : undefined;
+  // An accessible file says so in its metadata (PDF/A writes its own, saying both).
+  if (tagged?.conforms && !pdfa?.part) {
+    const xml = new TextEncoder().encode(xmpPacket({ title, author: meta.author.trim(), subject: meta.subject.trim(), keywords, date: docOptions.now ?? new Date(), ua: true }, null));
+    out.catalog.set(PDFName.of("Metadata"), out.context.register(out.context.stream(xml, { Type: "Metadata", Subtype: "XML", Length: xml.length })));
+  }
   // What PDF/A took out (annotations, scripts) must not stay in the file unreferenced.
   if (pdfa) dropUnreachable(out);
   const result = {
@@ -416,6 +434,7 @@ export async function buildPdf(
     ...(signaturesDropped ? { signaturesDropped } : {}),
     ...(flattened ? { flattened } : {}),
     ...(pdfa ? { pdfa } : {}),
+    ...(tagged ? { tagged } : {}),
   };
   if (settings.security) await encryptDocument(out, settings.security);
   // Encrypted or signed, every object stands on its own (the signature's place is found by its bytes).
@@ -733,7 +752,8 @@ type DecorFonts = { header?: PDFFont; watermark?: PDFFont; bates?: PDFFont };
 
 /** Header, footer and watermark, drawn on the page as seen (after any crop and turn). */
 function drawDecor(page: PDFPage, rotate: number, W: number, H: number, settings: DocSettings, facts: PageFacts | null, fonts: DecorFonts, index: number) {
-  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...spaceMatrix(page, rotate)));
+  // Marked as decoration: a screen reader skips it, the way a reader skips a running head.
+  page.pushOperators(pushGraphicsState(), beginMarkedContent("Artifact"), concatTransformationMatrix(...spaceMatrix(page, rotate)));
   const wm = settings.watermark && fonts.watermark ? settings.watermark : null;
   if (wm) {
     const font = fonts.watermark!;
@@ -769,7 +789,7 @@ function drawDecor(page: PDFPage, rotate: number, W: number, H: number, settings
     const l = batesLine(bates, index, W, H, (t, s) => font.widthOfTextAtSize(safeText(font, t), s));
     if (l) page.drawText(safeText(font, l.text), { x: l.x, y: H - l.y, size: l.size, font, color: hex(bates.color) });
   }
-  page.pushOperators(popGraphicsState());
+  page.pushOperators(endMarkedContent(), popGraphicsState());
 }
 
 /** Characters the font lacks become "?", rather than breaking the file. */
