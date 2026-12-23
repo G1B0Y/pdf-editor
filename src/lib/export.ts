@@ -27,7 +27,7 @@ import {
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import type { PageRef, SourceDoc } from "../store";
-import { LINE_HEIGHT, NOTE_SIZE, type Ann, type Box, type LinkAnn, type NoteAnn, type TextAnn } from "../annotations/types";
+import { LINE_HEIGHT, NOTE_SIZE, type Ann, type Box, type LinkAnn, type MarkerAnn, type NoteAnn, type TextAnn } from "../annotations/types";
 import { EMPTY_SETTINGS, type Bookmark, type DocSettings } from "../pages/types";
 import { batesLine, headerLines, pageFacts, todayLabel, watermarkLayout, type PageFacts } from "../pages/decor";
 import { pageView } from "../pages/geometry";
@@ -38,6 +38,8 @@ import type { Signer } from "../security/signature";
 import { editPageImages, type ImageEdit } from "../imageedit/content";
 import { flattenAnnotations } from "./flatten";
 import { copyPagesWithLayers } from "../view/layers";
+import { annotRefMap, blankAppearance, onPage, writeThread } from "../review/writeThreads";
+import { hasThread } from "../review/threads";
 import { choicesFor } from "../view/layerContext";
 import { mergeAttachments, readAttachments, writeAttachments } from "../deliver/attachments";
 import { makePdfA, type FontFace, type PdfaReport } from "../deliver/pdfa";
@@ -129,6 +131,8 @@ export type DocOptions = {
   now?: Date;
   /** Where each page stands in the whole document, for page numbers when only some are built (printing). */
   numbering?: { positions: number[]; total: number };
+  /** Who checks comments here: the name on check marks. */
+  author?: string;
 };
 
 /** Builds a new PDF from the pages in their current order and rotation, with their annotations drawn in. */
@@ -189,6 +193,7 @@ export async function buildPdf(
   const written: Array<{ page: PDFPage; key: string; drop: Array<[number, number, number, number]> }> = [];
   let flattenFailed = false;
   const copies = new Map<string, PDFPage[]>();
+  const refMaps = new Map<string, Map<string, PDFRef>[]>();
   for (const docId of new Set(pages.map((p) => p.docId))) {
     const drop = design.replaced.filter((k) => keySpace(k) === docId).map(keyName);
     const filled = await filledSource(docs[docId], form.fields, form.flatten, drop);
@@ -206,12 +211,16 @@ export async function buildPdf(
     // The file's layers come along, opening as the user left them shown or hidden.
     const copied = await copyPagesWithLayers(out, filled.pdf, indices, choicesFor(docId, settings.layers));
     copies.set(docId, copied);
+    // Which copied annotation each of the file's comments became, for the answers given to them here.
+    refMaps.set(docId, copied.map((c, k) => annotRefMap(filled.pdf.getPage(indices[k]), c)));
   }
   const taken = new Map<string, number>();
   const fieldsGone = new Set<string>();
   const redacted = { pages: 0, glyphs: 0, pictures: 0, dropped: 0 };
   let signaturesDropped = 0;
   let flattened = 0;
+  /** Each of Pliego's notes as written, to answer it. */
+  const noteRefs = new Map<string, PDFRef>();
   const sign = docOptions.sign;
   const signDate = sign?.date ?? new Date();
   let signWidget: { page: PDFPage; rect: [number, number, number, number] } | undefined;
@@ -231,6 +240,7 @@ export async function buildPdf(
     const n = taken.get(ref.docId) ?? 0;
     taken.set(ref.docId, n + 1);
     const copy = copies.get(ref.docId)![n];
+    const refMap = refMaps.get(ref.docId)![n];
     const size = docs[ref.docId].sizes[ref.index];
     copy.setRotation(degrees((size.rotate + ref.rotation) % 360));
     out.addPage(copy);
@@ -307,7 +317,23 @@ export async function buildPdf(
     }
     if (list.length || hidden.length) {
       const covers = takeOutReplaced(copy, list, size.rotate);
-      await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage, getOcrFont }, covers, hidden);
+      await drawAnnotations(copy, list, size.rotate, displaySize(size, 0), { getFont, getImage, getOcrFont }, covers, hidden, noteRefs);
+    }
+    // Conversations: answers and status marks under the comments they belong to. Made part of the page, they would have nothing to answer.
+    if (!settings.flattenAnnots) {
+      const H = displaySize(size, 0).height;
+      for (const a of list) {
+        if (!hasThread(a) && !a.comment) continue;
+        let parent = a.kind === "note" ? noteRefs.get(a.id) : undefined;
+        if (!parent && (a.kind === "highlight" || a.kind === "underline" || a.kind === "strike")) parent = markRecord(copy, a, size.rotate, H);
+        else if (!parent && a.kind !== "note" && a.kind !== "image" && a.kind !== "link" && a.kind !== "redact") parent = shapeRecord(copy, a, size.rotate, H);
+        if (parent) writeThread(copy, parent, a, docOptions.author ?? "");
+      }
+      for (const [key, thread] of Object.entries(settings.threads ?? {})) {
+        if (!key.startsWith(`${ref.docId}:`) || !hasThread(thread)) continue;
+        const target = refMap.get(key.slice(ref.docId.length + 1));
+        if (target && onPage(copy, target)) writeThread(copy, target, thread, docOptions.author ?? "");
+      }
     }
     if (settings.flattenAnnots) flattened += flattenAnnotations(copy);
     places.set(ref.id, { page: copy, matrix: spaceMatrix(copy, size.rotate), height: displaySize(size, 0).height, rotate: size.rotate });
@@ -440,6 +466,7 @@ async function drawAnnotations(
   load: Loaders,
   covers: Cover[] = [],
   hidden: TextLine[] = [],
+  noteRefs?: Map<string, PDFRef>,
 ) {
   const matrix = spaceMatrix(page, rotate);
   const H = size.height;
@@ -570,7 +597,7 @@ async function drawAnnotations(
         break;
       }
       case "note":
-        addNote(page, a, (x, y) => apply(matrix, x, Y(y)));
+        noteRefs?.set(a.id, addNote(page, a, (x, y) => apply(matrix, x, Y(y))));
         break;
       case "polygon":
       case "polyline":
@@ -814,7 +841,7 @@ export function pdfDate(iso: string) {
  * A note becomes a real PDF comment (a /Text annotation): other readers list it with their comments
  * and open its text in a pop-up. It carries the icon drawn on screen, upright on the page as seen.
  */
-function addNote(page: PDFPage, a: NoteAnn, toPdf: (x: number, y: number) => [number, number]) {
+function addNote(page: PDFPage, a: NoteAnn, toPdf: (x: number, y: number) => [number, number]): PDFRef {
   const ctx = page.doc.context;
   const corners = [
     toPdf(a.x, a.y),
@@ -867,7 +894,95 @@ function addNote(page: PDFPage, a: NoteAnn, toPdf: (x: number, y: number) => [nu
   const when = pdfDate(a.date);
   if (when) dict.set(PDFName.of("M"), PDFString.of(when));
   if (a.quote) dict.set(PDFName.of("Subj"), PDFHexString.fromText(a.quote));
-  page.node.addAnnot(ctx.register(dict));
+  // Its name, which answers and exported comments (XFDF) refer to.
+  dict.set(PDFName.of("NM"), PDFHexString.fromText(a.id));
+  const ref = ctx.register(dict);
+  page.node.addAnnot(ref);
+  return ref;
+}
+
+/**
+ * Text marked here is drawn into the page; when it has a conversation, readers also need a comment to hang
+ * it on: a mark annotation over the same words that draws nothing (the page already shows the mark).
+ */
+function markRecord(page: PDFPage, a: MarkerAnn, rotate: number, H: number): PDFRef {
+  const ctx = page.doc.context;
+  const m = spaceMatrix(page, rotate);
+  const toPdf = (x: number, y: number) => apply(m, x, H - y);
+  const quads: number[] = [];
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const r of a.rects ?? [a]) {
+    // Top left, top right, bottom left, bottom right: the order readers expect.
+    for (const [x, y] of [
+      [r.x, r.y],
+      [r.x + r.w, r.y],
+      [r.x, r.y + r.h],
+      [r.x + r.w, r.y + r.h],
+    ]) {
+      const p = toPdf(x, y);
+      quads.push(p[0], p[1]);
+      xs.push(p[0]);
+      ys.push(p[1]);
+    }
+  }
+  const n = parseInt(a.color.slice(1), 16);
+  const dict = ctx.obj({
+    Type: "Annot",
+    Subtype: a.kind === "highlight" ? "Highlight" : a.kind === "underline" ? "Underline" : "StrikeOut",
+    Rect: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+    QuadPoints: quads,
+    C: [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255),
+    F: 4,
+    P: page.ref,
+    AP: { N: blankAppearance(ctx) },
+  });
+  return addRecord(page, dict, a, a.comment?.text || a.text);
+}
+
+/** Who wrote a comment kept as a record, what it says and when: the record's title, contents and date. */
+function addRecord(page: PDFPage, dict: PDFDict, a: Ann, text: string | undefined): PDFRef {
+  const ctx = page.doc.context;
+  dict.set(PDFName.of("NM"), PDFHexString.fromText(a.id));
+  if (text) dict.set(PDFName.of("Contents"), PDFHexString.fromText(text));
+  const who = a.comment?.author || a.review?.author || a.replies?.[0]?.author;
+  if (who) dict.set(PDFName.of("T"), PDFHexString.fromText(who));
+  const when = pdfDate(a.comment?.date || a.replies?.[0]?.date || a.review?.date || new Date().toISOString());
+  if (when) dict.set(PDFName.of("M"), PDFString.of(when));
+  const ref = ctx.register(dict);
+  page.node.addAnnot(ref);
+  return ref;
+}
+
+/**
+ * A shape, line or drawing with words or a conversation, drawn into the page: an annotation over the same
+ * place that draws nothing keeps what was said, so readers list it with the comments.
+ */
+function shapeRecord(page: PDFPage, a: Ann, rotate: number, H: number): PDFRef {
+  const ctx = page.doc.context;
+  const m = spaceMatrix(page, rotate);
+  const b = bbox(a);
+  const pts = [
+    [b.x, b.y],
+    [b.x + b.w, b.y],
+    [b.x, b.y + b.h],
+    [b.x + b.w, b.y + b.h],
+  ].map(([x, y]) => apply(m, x, H - y));
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const color = "color" in a ? parseInt(a.color.slice(1), 16) : 0;
+  const dict = ctx.obj({
+    Type: "Annot",
+    Subtype: a.kind === "ellipse" ? "Circle" : a.kind === "stamp" ? "Stamp" : a.kind === "text" || a.kind === "callout" ? "FreeText" : "Square",
+    Rect: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+    C: [(color >> 16) & 255, (color >> 8) & 255, color & 255].map((v) => v / 255),
+    F: 4,
+    P: page.ref,
+    AP: { N: blankAppearance(ctx) },
+  });
+  if (a.kind === "text" || a.kind === "callout") dict.set(PDFName.of("DA"), PDFString.of("/Helv 12 Tf 0 g"));
+  const words = a.comment?.text || (a.kind === "text" || a.kind === "callout" ? a.text : a.kind === "stamp" ? a.label : undefined);
+  return addRecord(page, dict, a, words);
 }
 
 export function stripExt(name: string) {

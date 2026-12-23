@@ -2545,6 +2545,24 @@ select.fm-input:not([multiple]) {
   mix-blend-mode: normal;
   background: rgb(80 200 230 / 0.25);
 }
+/* A comment of the file, pointed out when chosen in the list. */
+.search-hit[data-tone="comment"] {
+  background: transparent;
+  box-shadow: 0 0 0 2px var(--cyan), 0 0 0 6px rgb(40 170 200 / 0.22);
+  border-radius: 3px;
+  animation: comment-ping 2.4s var(--ease-out) both;
+}
+@keyframes comment-ping {
+  0% { opacity: 0; transform: scale(1.15); }
+  12% { opacity: 1; transform: scale(1); }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-hit[data-tone="comment"] {
+    animation: none;
+  }
+}
 
 .ann-note {
   position: absolute;
@@ -2584,6 +2602,9 @@ select.fm-input:not([multiple]) {
   line-height: 16px;
   text-align: center;
   pointer-events: none;
+}
+.count-badge::after {
+  content: attr(data-count);
 }
 
 /* ---------- Search ---------- */
@@ -2706,8 +2727,22 @@ select.fm-input:not([multiple]) {
   padding: 12px 8px 8px 16px;
 }
 .comments-head h2 {
+  margin-right: auto;
   font-size: var(--t-15);
   font-weight: 650;
+}
+.comments-tools .menu-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+.comments-tools .menu-button:hover,
+.comments-tools .menu-button[aria-expanded="true"] {
+  background: var(--chrome-2);
 }
 .comments-count {
   margin-left: 4px;
@@ -2774,6 +2809,9 @@ select.fm-input:not([multiple]) {
 .comment-go {
   display: flex;
   flex: 1;
+  border: 0;
+  background: none;
+  color: inherit;
   align-items: center;
   gap: 8px;
   min-height: 28px;
@@ -2835,6 +2873,146 @@ select.fm-input:not([multiple]) {
 .comment-meta {
   margin: 0 4px;
   color: var(--graphite);
+  font-size: var(--t-12);
+}
+
+/* ---------- Conversations on comments ---------- */
+
+.comments-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--graphite);
+  font-size: var(--t-12);
+}
+.comments-filter select,
+.comment-state-select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-12);
+}
+.comments-shown {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.comment-body {
+  margin: 0 4px;
+  color: var(--ink);
+  font-size: var(--t-13);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-check {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+.comment-check input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+.comment-status {
+  justify-self: start;
+  margin: 0 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chrome-2);
+  color: var(--ink-2);
+  font-size: var(--t-12);
+  font-weight: 600;
+}
+.comment-status span {
+  font-weight: 400;
+}
+.comment-status[data-state="accepted"],
+.comment-status[data-state="completed"] {
+  background: rgb(46 125 50 / 0.12);
+  color: #1f5f23;
+}
+.comment-status[data-state="rejected"] {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+.comment-status[data-state="cancelled"] {
+  text-decoration: line-through;
+  text-decoration-color: rgb(0 0 0 / 0.3);
+}
+.comment[data-state="cancelled"] .comment-body,
+.comment[data-state="cancelled"] .comment-text {
+  color: var(--graphite);
+}
+
+.comment-replies {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 0 4px;
+  padding: 0 0 0 8px;
+  border-left: 2px solid var(--line);
+  list-style: none;
+}
+.comment-reply {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 6px;
+}
+.comment-reply-icon {
+  margin-top: 3px;
+  color: var(--graphite);
+}
+.comment-reply-text {
+  margin: 0;
+  font-size: var(--t-13);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-reply .comment-meta {
+  margin: 2px 0 0;
+}
+
+.comment-actions,
+.comment-answer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 4px;
+}
+.comment-answer {
+  display: grid;
+  gap: 6px;
+}
+.comment-answer-actions {
+  justify-content: flex-end;
+}
+.comment-state {
+  margin-left: auto;
+  color: var(--graphite);
+  font-size: var(--t-12);
+}
+.btn-small {
+  height: 28px;
+  padding: 0 10px;
   font-size: var(--t-12);
 }
 

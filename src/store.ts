@@ -1,7 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PDFDocument } from "pdf-lib";
 import type { PageSize } from "./lib/pdf";
-import type { Ann } from "./annotations/types";
+import type { Ann, Thread } from "./annotations/types";
 import type { FieldValue } from "./forms/fields";
 import type { FormDesign } from "./forms/model";
 import type { TextLine } from "./textedit/lines";
@@ -106,6 +106,8 @@ export type Action =
   | { type: "updateAnn"; ann: Ann }
   /** Several annotations changed in one step (one undo). */
   | { type: "updateAnns"; anns: Ann[] }
+  /** Comments brought in from a file: new ones, answers to Pliego's and to the file's own, as one step. */
+  | { type: "importComments"; anns: Ann[]; updated: Ann[]; threads: Record<string, Thread> }
   | { type: "removeAnn"; id: string }
   /** A picture of the page goes back to how the file had it: the edit is dropped. */
   | { type: "restoreImage"; id: string }
@@ -291,6 +293,17 @@ export function reducer(state: State, action: Action): State {
       const anns = [...state.anns];
       anns[i] = action.ann;
       return commit(state, state.pages, { anns });
+    }
+    case "importComments": {
+      if (!action.anns.length && !action.updated.length && !Object.keys(action.threads).length) return state;
+      const byId = new Map(action.updated.map((a) => [a.id, a]));
+      const threads = Object.keys(action.threads).length ? { ...state.doc.threads, ...action.threads } : state.doc.threads;
+      return commit(state, state.pages, {
+        anns: [...state.anns.map((a) => byId.get(a.id) ?? a), ...action.anns],
+        doc: threads === state.doc.threads ? state.doc : { ...state.doc, threads },
+        annSel: null,
+        selected: [],
+      });
     }
     case "updateAnns": {
       const byId = new Map(action.anns.map((a) => [a.id, a]));

@@ -8,7 +8,19 @@ import { PAPER_SCALE, type MeasureMode, type Scale } from "./shapes";
 export type FontFamily = string;
 export type BuiltinFont = "sans" | "serif" | "mono";
 
-type Base = { id: string; pageId: string };
+/** An answer in a comment's conversation. */
+export type Reply = { id: string; author: string; /** ISO 8601. */ date: string; text: string };
+
+/** Where a comment stands in a review, as Acrobat and other readers name it. */
+export type ReviewState = "none" | "accepted" | "rejected" | "cancelled" | "completed";
+export type Review = { state: ReviewState; author: string; /** ISO 8601. */ date: string };
+
+/** The conversation on a comment: answers, its review status, and a private check mark. */
+/** What someone wrote about a shape, a line or marked text, when it came with words (comments brought in from other readers). */
+export type Said = { text: string; author: string; /** ISO 8601. */ date: string };
+export type Thread = { comment?: Said; replies?: Reply[]; review?: Review; checked?: boolean };
+
+type Base = { id: string; pageId: string } & Thread;
 export type Box = { x: number; y: number; w: number; h: number };
 
 export type TextAnn = Base & {

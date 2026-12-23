@@ -424,6 +424,8 @@ function fixAnnotations(doc: PDFDocument, clips: PDFRef[]): number {
         ap.delete(PDFName.of("R"));
         ap.delete(PDFName.of("D"));
       }
+      // A comment's status mark is hidden in other files; here it may not be, and it draws nothing anyway.
+      if (flags & NOT_SHOWN && kind === "Text" && a.has(PDFName.of("IRT")) && a.has(PDFName.of("State"))) flags &= ~NOT_SHOWN;
       if (flags & NOT_SHOWN) {
         annots.remove(i);
         removed++;

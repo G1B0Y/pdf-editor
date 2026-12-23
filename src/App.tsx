@@ -14,12 +14,14 @@ import { ThumbList } from "./components/ThumbList";
 import { Desk, type DeskHandle, type Layout } from "./components/Desk";
 import { CloseDialog, PasswordDialog, SelectionBar, ShortcutsDialog, Toast, type ToastData } from "./components/Overlays";
 import { DEFAULT_PROPS, MEASURE_TOOLS, NOTE_SIZE, REDACT_COLOR, STAMPS, TOOL_KEYS, onText, type Ann, type AnnKind, type LinkAnn, type MarkKind, type MeasureAnn, type Tool, type ToolProps, type TextSel } from "./annotations/types";
-import type { LayerControl, SearchMark } from "./annotations/AnnotationLayer";
+import type { FilePin, LayerControl, SearchMark } from "./annotations/AnnotationLayer";
 import { ToolPalette } from "./annotations/ToolPalette";
 import { PropsBar, type LinkActions, type MeasureActions, type TextActions } from "./annotations/PropsBar";
 import { SearchBar } from "./search/SearchBar";
 import type { Hit } from "./search/search";
-import { CommentsPanel, commentItems } from "./components/CommentsPanel";
+import { CommentsPanel, commentItems, summaryEntry, type CommentItem } from "./components/CommentsPanel";
+import { hasThread, readComments, type FileComment } from "./review/threads";
+import type { Thread } from "./annotations/types";
 import { stampDate, stampScale, stampSize } from "./annotations/stamps";
 import { screenMeasure } from "./annotations/text";
 import { readInfo, readOutline } from "./pages/outline";
@@ -31,6 +33,11 @@ import { BATES_KEY, BatesDialog, CropDialog, HeaderDialog, PropertiesDialog, Spl
 import { partName, type Part } from "./pages/split";
 import type { MenuItem } from "./components/Menu";
 import { zipSync } from "fflate";
+import { MoreHorizontal, ListChecks, MessageSquareShare, MessageSquarePlus } from "lucide-react";
+import { Menu } from "./components/Menu";
+import { SummaryDialog } from "./review/SummaryDialog";
+import { buildSummary, type SummaryMode } from "./review/summary";
+import { importXfdf, pageSpaces, readXfdf, writeXfdf, XfdfError } from "./review/xfdf";
 import { BookMarked, Copy as CopyIcon, Crop, Droplets, Archive, BookOpen, Columns2, GitCompareArrows, Hash, Layers, Moon, Presentation as PresentationIcon, Printer, RectangleVertical, Volume2, Paperclip, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
 import { SecurityDialog } from "./security/SecurityDialog";
 import { HiddenDataDialog } from "./security/HiddenDataDialog";
@@ -257,7 +264,7 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
   /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
   const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -546,7 +553,7 @@ export default function App() {
           docs,
           state.anns.filter((a) => ids.has(a.pageId)),
           { fields: { ...state.fields, ...formModel.computed }, flatten: flattenForm, ocr: state.ocr },
-          { settings: opts.pdfa ? { ...state.doc, pdfa: true } : state.doc, rasterize, sign: sign?.request, codec: canvasCodec },
+          { settings: opts.pdfa ? { ...state.doc, pdfa: true } : state.doc, rasterize, sign: sign?.request, codec: canvasCodec, author },
         );
         if (flattenFailed) {
           notify({
@@ -633,7 +640,7 @@ export default function App() {
       }
       return true;
     },
-    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm, rasterize, formModel],
+    [docs, pages, selected, notify, state.anns, state.fields, state.ocr, state.doc, flattenForm, rasterize, formModel, author],
   );
   useEffect(() => {
     saveRef.current = save;
@@ -1628,6 +1635,13 @@ export default function App() {
     setCurrentHit(-1);
   }, []);
 
+  /** A comment of the file shown on its page for a moment, when it is chosen in the list. */
+  const [commentMark, setCommentMark] = useState<{ pageId: string; rect: Box; key: string } | null>(null);
+  useEffect(() => {
+    if (!commentMark) return;
+    const t = setTimeout(() => setCommentMark(null), 2400);
+    return () => clearTimeout(t);
+  }, [commentMark]);
   const hitsByPage = useMemo(() => {
     const m = new Map<string, SearchMark[]>();
     hits.forEach((h, i) => {
@@ -1636,8 +1650,9 @@ export default function App() {
       m.set(h.pageId, l);
     });
     if (readMark) m.set(readMark.pageId, [...(m.get(readMark.pageId) ?? []), { rects: readMark.rects, current: false, tone: "read" }]);
+    if (commentMark) m.set(commentMark.pageId, [...(m.get(commentMark.pageId) ?? []), { rects: [commentMark.rect], current: false, tone: "comment" }]);
     return m;
-  }, [hits, currentHit, readMark]);
+  }, [hits, currentHit, readMark, commentMark]);
 
   // The sentence read aloud stays in view: its page comes in, then the sentence, if it is off screen.
   useEffect(() => {
@@ -1685,7 +1700,159 @@ export default function App() {
     [markText, notify],
   );
 
-  const comments = useMemo(() => commentItems(state.anns, pages), [state.anns, pages]);
+  // The file's own comments, read once each file is open.
+  const [fileComments, setFileComments] = useState<FileComment[]>([]);
+  useEffect(() => {
+    let gone = false;
+    Promise.all(
+      Object.values(docs).map(async (d) => {
+        if (d.blank) return [] as FileComment[];
+        try {
+          const lib = await d.lib;
+          return d.sizes.flatMap((size, i) => readComments(lib, d.id, i, size.rotate));
+        } catch {
+          return [] as FileComment[];
+        }
+      }),
+    ).then((all) => {
+      if (!gone) setFileComments(all.flat());
+    });
+    return () => {
+      gone = true;
+    };
+  }, [docs]);
+  const comments = useMemo(() => commentItems(state.anns, pages, fileComments), [state.anns, pages, fileComments]);
+  // The file's notes that bring no look of their own are drawn by Pliego, on every copy of their page.
+  const pinsByPage = useMemo(() => {
+    const m = new Map<string, FilePin[]>();
+    const notes = fileComments.filter((c) => c.subtype === "Text" && !c.drawn);
+    if (!notes.length) return m;
+    for (const p of pages) {
+      const here = notes.filter((c) => c.docId === p.docId && c.index === p.index);
+      if (here.length)
+        m.set(
+          p.id,
+          here.map((c) => ({ key: c.key, x: c.box.x, y: c.box.y, color: c.color ?? "#f5c542", title: c.text ? `${c.author ? `${c.author}: ` : ""}${c.text}` : "Nota" })),
+        );
+    }
+    return m;
+  }, [fileComments, pages]);
+  const changeThread = useCallback(
+    (item: CommentItem, thread: Thread) => {
+      if (item.from === "own") {
+        const a = state.anns.find((x) => x.id === item.ann.id);
+        if (a) dispatch({ type: "updateAnn", ann: { ...a, ...thread } as Ann });
+        return;
+      }
+      const all = { ...state.doc.threads };
+      if (hasThread(thread)) all[item.comment.key] = thread;
+      else delete all[item.comment.key];
+      dispatch({ type: "setDoc", patch: { threads: Object.keys(all).length ? all : undefined } });
+    },
+    [state.anns, state.doc.threads],
+  );
+
+  /* ---------- Comments to and from other readers ---------- */
+
+  const commentsInput = useRef<HTMLInputElement>(null);
+  const [summarizing, setSummarizing] = useState(false);
+  const exportComments = useCallback(async () => {
+    const base = stripExt(docName) || "documento";
+    try {
+      const out = await writeXfdf({ file: `${base}.pdf`, pages, docs, anns: state.anns, fileComments, added: state.doc.threads, author });
+      if (!out.count) {
+        notify({ message: "No hay comentarios que exportar. Agrega una nota o un resaltado y vuelve a intentarlo." });
+        return;
+      }
+      downloadBytes(new TextEncoder().encode(out.text), `${base} (comentarios).xfdf`, "application/vnd.adobe.xfdf");
+      notify({ message: `${out.count === 1 ? "1 comentario descargado" : `${out.count} comentarios descargados`}: ${base} (comentarios).xfdf` });
+    } catch (err) {
+      console.error(err);
+      notify({ tone: "error", message: "No se pudieron exportar los comentarios. Vuelve a intentarlo." });
+    }
+  }, [docName, pages, docs, state.anns, fileComments, state.doc.threads, author, notify]);
+
+  const importComments = useCallback(
+    async (file: File) => {
+      let list;
+      try {
+        list = readXfdf(await file.text());
+      } catch (err) {
+        if (!(err instanceof XfdfError)) console.error(err);
+        notify({ tone: "error", message: "Ese archivo no es un XFDF de comentarios. Expórtalos como XFDF desde el otro programa y vuelve a intentarlo." });
+        return;
+      }
+      const got = importXfdf(
+        list,
+        await pageSpaces(pages, docs),
+        { anns: state.anns, fileComments, added: state.doc.threads, docName: (id) => docs[id]?.name ?? "" },
+        uid,
+      );
+      const answered = got.updated.length + Object.keys(got.threads).length;
+      const skipped = got.skipped ? ` ${got.skipped === 1 ? "1 no se pudo traer" : `${got.skipped} no se pudieron traer`} (sonidos, archivos o páginas que no están).` : "";
+      if (!got.anns.length && !answered) {
+        notify({ message: list.length ? `Esos comentarios ya están en el documento.${skipped}` : "Ese archivo no tiene comentarios." });
+        return;
+      }
+      const version = state.version + 1;
+      dispatch({ type: "importComments", anns: got.anns, updated: got.updated, threads: got.threads });
+      setShowComments(true);
+      setShowLayers(false);
+      const parts = [
+        got.anns.length ? (got.anns.length === 1 ? "1 comentario nuevo" : `${got.anns.length} comentarios nuevos`) : "",
+        answered ? (answered === 1 ? "respuestas o estado para 1 que ya estaba" : `respuestas o estado para ${answered} que ya estaban`) : "",
+      ].filter(Boolean);
+      notify({
+        message: `Se agregaron ${parts.join(" y ")}.${skipped}`,
+        action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+        version,
+      });
+    },
+    [pages, docs, state.anns, fileComments, state.doc.threads, state.version, notify, setShowComments, setShowLayers],
+  );
+
+  const makeSummary = useCallback(
+    async ({ mode, onlyCommented }: { mode: SummaryMode; onlyCommented: boolean }) => {
+      setSummarizing(true);
+      try {
+        // The pages as they download, with every comment drawn on them.
+        const { bytes } = await buildPdf(
+          pages,
+          docs,
+          state.anns,
+          { fields: { ...state.fields, ...formModel.computed }, flatten: true, ocr: state.ocr },
+          { settings: { ...state.doc, flattenAnnots: true, threads: undefined, security: null, pdfa: false, optimize: null, attachments: [] }, rasterize },
+        );
+        const libs = new Map<string, Awaited<SourceDoc["lib"]>>();
+        for (const id of new Set(pages.map((p) => p.docId))) libs.set(id, await docs[id].lib);
+        const byPage = new Map<number, ReturnType<typeof summaryEntry>[]>();
+        for (const c of comments) byPage.set(c.page, [...(byPage.get(c.page) ?? []), summaryEntry(c, state.doc.threads)]);
+        const out = await buildSummary({
+          title: stripExt(docName) || "Documento",
+          built: bytes,
+          mode,
+          onlyCommented,
+          pages: pages.map((p, i) => ({ number: i + 1, entries: byPage.get(i) ?? [], source: { doc: libs.get(p.docId)!, index: p.index, rotate: docs[p.docId].sizes[p.index].rotate } })),
+        });
+        const name = `${stripExt(docName) || "documento"} (resumen de comentarios).pdf`;
+        downloadBytes(out, name);
+        setDialog(null);
+        notify({ message: `Resumen descargado: ${name}` });
+      } catch (err) {
+        console.error(err);
+        notify({ tone: "error", message: "No se pudo preparar el resumen. Vuelve a intentarlo." });
+      } finally {
+        setSummarizing(false);
+      }
+    },
+    [pages, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, rasterize, comments, docName, notify],
+  );
+
+  const commentTools: MenuItem[] = [
+    { label: "Resumir comentarios…", icon: <ListChecks size={16} aria-hidden="true" />, run: () => setDialog("summary"), disabled: !comments.length },
+    { label: "Exportar comentarios (XFDF)", icon: <MessageSquareShare size={16} aria-hidden="true" />, run: () => void exportComments(), disabled: !comments.length },
+    { label: "Importar comentarios…", icon: <MessageSquarePlus size={16} aria-hidden="true" />, run: () => commentsInput.current?.click(), separatorBefore: true },
+  ];
 
   /* ---------- Pages and the document as a whole ---------- */
 
@@ -2173,6 +2340,23 @@ export default function App() {
     };
     requestAnimationFrame(show);
   }, [state.anns]);
+  const goToComment = useCallback(
+    (item: CommentItem) => {
+      if (item.from === "own") return goToAnn(item.ann.id);
+      const c = item.comment;
+      dispatch({ type: "selectAnn", id: null });
+      desk.current?.scrollTo(item.pageId);
+      setCommentMark({ pageId: item.pageId, rect: c.box, key: c.key });
+      let tries = 0;
+      const show = () => {
+        const el = document.querySelector(".search-hit[data-tone=comment]");
+        if (el) el.scrollIntoView({ block: "center", inline: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+        else if (++tries < 20) requestAnimationFrame(show);
+      };
+      requestAnimationFrame(show);
+    },
+    [goToAnn],
+  );
 
   /* ---------- Files dropped anywhere on the window ---------- */
 
@@ -2388,6 +2572,7 @@ export default function App() {
               ocr={state.ocr}
               fontsReady={fontsReady}
               hits={hitsByPage}
+              pins={pinsByPage}
               decor={decor}
               layout={reading.layout}
               night={reading.night}
@@ -2473,13 +2658,22 @@ export default function App() {
             />
             <CommentsPanel
               open={showComments}
-              anns={state.anns}
-              pages={pages}
-              selectedId={state.annSel}
+              items={comments}
+              added={state.doc.threads}
+              selectedId={state.annSel ?? commentMark?.key ?? null}
               focusId={noteFocus}
               author={author}
               onAuthor={changeAuthor}
-              onSelect={goToAnn}
+              onSelect={goToComment}
+              onThread={changeThread}
+              tools={
+                <Menu
+                  label="Más acciones de comentarios"
+                  className="comments-tools"
+                  items={commentTools}
+                  button={<MoreHorizontal size={16} aria-hidden="true" />}
+                />
+              }
               onNoteText={(id, text) => {
                 const a = state.anns.find((x) => x.id === id);
                 if (a?.kind === "note" && a.text !== text) dispatch({ type: "updateAnn", ann: { ...a, text } });
@@ -2674,6 +2868,19 @@ export default function App() {
           void save("all", undefined, false, { pdfa: true });
         }}
         onClose={() => setDialog(null)}
+      />
+      <SummaryDialog open={dialog === "summary"} count={comments.length} busy={summarizing} onMake={(v) => void makeSummary(v)} onClose={() => setDialog(null)} />
+      <input
+        ref={commentsInput}
+        type="file"
+        accept=".xfdf,.xml,application/vnd.adobe.xfdf,application/xml,text/xml"
+        hidden
+        aria-label="Archivo de comentarios"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void importComments(f);
+          e.target.value = "";
+        }}
       />
       <FlattenDialog
         open={dialog === "flatten"}

@@ -1,5 +1,5 @@
 import type { Cleanup } from "../security/sanitize";
-import type { Box } from "../annotations/types";
+import type { Box, Thread } from "../annotations/types";
 import { EMPTY_FORM, type FormDesign } from "../forms/model";
 import type { OptimizeLevel } from "../convert/optimize";
 import type { Attachment } from "../deliver/attachments";
@@ -111,6 +111,8 @@ export type DocSettings = {
   pdfa?: boolean;
   /** Layers shown or hidden by the user ("docId|12R": shown); the rest open as the file says. */
   layers?: Record<string, boolean>;
+  /** Answers, review status and check marks added to the file's own comments, by comment key ("docId:12R"). */
+  threads?: Record<string, Thread>;
 };
 
 export const EMPTY_META: Meta = { title: "", author: "", subject: "", keywords: "" };

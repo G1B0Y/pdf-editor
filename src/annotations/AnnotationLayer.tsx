@@ -59,7 +59,7 @@ export type LayerControl = {
 };
 
 /** A place the search found on this page; the current one stands out. */
-export type SearchMark = { rects: Box[]; current: boolean; tone?: "read" };
+export type SearchMark = { rects: Box[]; current: boolean; tone?: "read" | "comment" };
 
 const isMarkTool = (t: Tool): t is MarkKind => (MARK_KINDS as readonly string[]).includes(t);
 
@@ -78,6 +78,8 @@ type Props = {
   /** Where the page comes from, to read its own text. */
   source?: { doc: SourceDoc; index: number; ocr?: TextLine[] };
   searchHits?: SearchMark[];
+  /** The file's notes with no look of their own. */
+  pins?: FilePin[];
 };
 
 type Drag =
@@ -110,7 +112,7 @@ function snap45(from: Pt, p: { x: number; y: number }) {
 
 type Editing = { ann: TextAnn; isNew: boolean };
 
-export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsReady, control, source, searchHits }: Props) {
+export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsReady, control, source, searchHits, pins }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -909,6 +911,7 @@ export function AnnotationLayer({ pageId, W, H, scale, rotation, anns, fontsRead
           <NoteIcon key={a.id} note={a} />
         ) : null,
       )}
+      {pins?.map((p) => <PinIcon key={p.key} x={p.x} y={p.y} color={p.color} title={p.title} />)}
 
       <svg className="ann-svg" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
         {shown.map((a) => {
@@ -1228,12 +1231,22 @@ function textSelection(glyphs: Glyph[], i: number, j: number): Omit<TextSel, "pa
 /** A note on the page: a folded sheet in the note's colour, its text shown on hover. */
 function NoteIcon({ note }: { note: NoteAnn }) {
   return (
-    <div
-      className="ann-note"
-      data-empty={!note.text.trim()}
+    <PinIcon
+      x={note.x}
+      y={note.y}
+      color={note.color}
+      empty={!note.text.trim()}
       title={note.text ? `${note.author ? note.author + ": " : ""}${note.text}` : "Nota vacía"}
-      style={{ left: note.x, top: note.y, width: NOTE_SIZE, height: NOTE_SIZE, color: note.color }}
-    >
+    />
+  );
+}
+
+/** A note of the file that brings no look of its own, drawn the way Pliego draws its notes. */
+export type FilePin = { key: string; x: number; y: number; color: string; title: string };
+
+function PinIcon({ x, y, color, title, empty = false }: { x: number; y: number; color: string; title: string; empty?: boolean }) {
+  return (
+    <div className="ann-note" data-empty={empty} title={title} style={{ left: x, top: y, width: NOTE_SIZE, height: NOTE_SIZE, color }}>
       <svg viewBox="0 0 20 20" width={NOTE_SIZE} height={NOTE_SIZE} aria-hidden="true">
         <path d="M3 2.5h14a1 1 0 0 1 1 1v9.5l-5 5H3a1 1 0 0 1-1-1v-13.5a1 1 0 0 1 1-1z" fill="currentColor" />
         <path d="M13 18v-4a1 1 0 0 1 1-1h4" fill="none" stroke="rgba(0,0,0,.35)" strokeWidth="1" />

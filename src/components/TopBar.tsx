@@ -103,9 +103,8 @@ export function TopBar(p: Props) {
             >
               <MessageSquareText size={18} aria-hidden="true" />
               {p.comments.count > 0 && (
-                <span className="count-badge" aria-hidden="true">
-                  {p.comments.count > 99 ? "99+" : p.comments.count}
-                </span>
+                // Drawn by CSS: the button's text stays its name, for those who speak to it.
+                <span className="count-badge" aria-hidden="true" data-count={p.comments.count > 99 ? "99+" : p.comments.count} />
               )}
             </IconButton>
           </div>

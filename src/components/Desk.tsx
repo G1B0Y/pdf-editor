@@ -7,7 +7,7 @@ import type { Bates, HeaderFooter, Watermark } from "../pages/types";
 import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
 import type { Ann } from "../annotations/types";
-import { AnnotationLayer, type LayerControl, type SearchMark } from "../annotations/AnnotationLayer";
+import { AnnotationLayer, type FilePin, type LayerControl, type SearchMark } from "../annotations/AnnotationLayer";
 import { FormLayer } from "../forms/FormLayer";
 import type { FieldValue } from "../forms/fields";
 import type { Box } from "../annotations/types";
@@ -47,6 +47,8 @@ type Props = {
   fontsReady: boolean;
   /** Words found by the search, by page. */
   hits: Map<string, SearchMark[]>;
+  /** The file's notes with no look of their own, by page. */
+  pins?: Map<string, FilePin[]>;
   /** Header, footer and watermark of the whole document, shown as they will print. */
   decor: { header: HeaderFooter | null; watermark: Watermark | null; bates: Bates | null; file: string; date: string };
   layout?: Layout;
@@ -69,7 +71,7 @@ export function spreadSide(layout: Layout, i: number): "left" | "right" | null {
 }
 
 export const Desk = forwardRef<DeskHandle, Props>(function Desk(
-  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits, decor, layout = "single", night = false },
+  { pages, docs, scale, selected, dealKey, onCurrent, onWidth, onZoomStep, annsByPage, control, form, ocr, fontsReady, hits, pins, decor, layout = "single", night = false },
   ref,
 ) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -204,6 +206,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                   control={control}
                   source={{ doc, index: p.index, ocr: ocr[`${p.docId}:${p.index}`] }}
                   searchHits={hits.get(p.id)}
+                  pins={pins?.get(p.id)}
                 />
                 {form.design && (
                   <DesignLayer
