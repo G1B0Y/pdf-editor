@@ -36,6 +36,8 @@ import { zipSync } from "fflate";
 import { MoreHorizontal, ListChecks, MessageSquareShare, MessageSquarePlus } from "lucide-react";
 import { Menu } from "./components/Menu";
 import { SummaryDialog } from "./review/SummaryDialog";
+import { BatchDialog } from "./batch/BatchDialog";
+import { Files } from "lucide-react";
 import { buildSummary, type SummaryMode } from "./review/summary";
 import { importXfdf, pageSpaces, readXfdf, writeXfdf, XfdfError } from "./review/xfdf";
 import { BookMarked, Copy as CopyIcon, Crop, Droplets, Archive, BookOpen, Columns2, GitCompareArrows, Hash, Layers, Moon, Presentation as PresentationIcon, Printer, RectangleVertical, Volume2, Paperclip, FileInput, FilePlus, Info, LockKeyhole, PanelTop, ScanEye, Scissors, FileSignature, ShieldCheck, FormInput, FileUp, FileDown, Eraser, Shrink, FileOutput } from "lucide-react";
@@ -264,7 +266,7 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
   /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
   const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -2275,6 +2277,7 @@ export default function App() {
       separatorBefore: true,
     },
     { label: "Exportar como Word, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
+    { label: "Procesar varios PDF…", icon: <Files size={16} aria-hidden="true" />, run: () => setDialog("batch") },
     { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
     { label: "Guardar como PDF/A…", icon: <Archive size={16} aria-hidden="true" />, run: () => setDialog("pdfa") },
     { label: "Imprimir…", icon: <Printer size={16} aria-hidden="true" />, run: () => openPrint() },
@@ -2476,13 +2479,22 @@ export default function App() {
       <Toast toast={toast} onDone={clearToast} />
       <ShortcutsDialog open={showKeys} onClose={() => setShowKeys(false)} mod={modKey} />
       <PasswordDialog request={pwRequest} onAnswer={(p) => pwRequest?.answer(p)} />
+      <BatchDialog
+        open={dialog === "batch"}
+        codec={canvasCodec}
+        onDownload={(bytes, name, type) => {
+          downloadBytes(bytes, name, type);
+          notify({ message: `Descargado: ${name}` });
+        }}
+        onClose={() => setDialog(null)}
+      />
     </>
   );
 
   if (!hasDoc) {
     return (
       <>
-        <Welcome dragging={dragging} busy={busy} onPick={pickFiles} onInstall={pwa.canInstall ? pwa.install : undefined} />
+        <Welcome dragging={dragging} busy={busy} onPick={pickFiles} onBatch={() => setDialog("batch")} onInstall={pwa.canInstall ? pwa.install : undefined} />
         {input}
         {overlays}
       </>

@@ -1,4 +1,4 @@
-import { FileUp, MonitorDown } from "lucide-react";
+import { FileUp, Files, MonitorDown } from "lucide-react";
 import { Kbd } from "./IconButton";
 import { modKey } from "../lib/presence";
 
@@ -6,11 +6,13 @@ type Props = {
   dragging: boolean;
   busy: string | null;
   onPick: () => void;
+  /** The same steps for many PDFs at once. */
+  onBatch: () => void;
   /** Offered when the browser can install Pliego as an app. */
   onInstall?: () => void;
 };
 
-export function Welcome({ dragging, busy, onPick, onInstall }: Props) {
+export function Welcome({ dragging, busy, onPick, onBatch, onInstall }: Props) {
   return (
     <main className="welcome" data-dragging={dragging} data-busy={!!busy}>
       <header className="welcome-bar">
@@ -51,6 +53,10 @@ export function Welcome({ dragging, busy, onPick, onInstall }: Props) {
 
       <footer className="welcome-foot">
         <p>Puedes soltar varios PDF o fotos a la vez: se unen en el orden en que los elijas.</p>
+        <button type="button" className="btn btn-quiet" onClick={onBatch} disabled={!!busy}>
+          <Files size={16} aria-hidden="true" />
+          Procesar varios PDF por separado
+        </button>
         {onInstall && (
           <button type="button" className="btn btn-quiet install-btn" onClick={onInstall}>
             <MonitorDown size={16} aria-hidden="true" />
