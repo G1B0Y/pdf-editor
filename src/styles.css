@@ -3075,6 +3075,10 @@ select.fm-input:not([multiple]) {
   right: 0;
   z-index: 40;
   min-width: 260px;
+  /* A long menu scrolls inside itself rather than running off the screen. */
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: var(--r-surface);
@@ -3458,6 +3462,7 @@ select.fm-input:not([multiple]) {
     right: 8px;
     left: auto;
     max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 72px);
   }
 }
 

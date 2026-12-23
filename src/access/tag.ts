@@ -386,8 +386,7 @@ export function tagDocument(doc: PDFDocument, opts: { alts: Alts; lang: string }
         const a = ctx.lookup(ref);
         if (!(a instanceof PDFDict)) continue;
         const sub = a.lookup(PDFName.of("Subtype"));
-        const f = a.lookup(PDFName.of("F"));
-        if (f instanceof PDFNumber && f.asNumber() & 2) continue;
+        // Hidden ones too: a status mark is hidden, but PDF/A shows it.
         let tag: Elem["tag"] = "Annot";
         if (sub === PDFName.of("Popup")) {
           // The window a comment opens in says what the comment says.
