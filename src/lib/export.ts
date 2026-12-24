@@ -56,6 +56,10 @@ import { calcOrder, writeFields, type FieldPlace } from "../forms/write";
 import { optimize, type Codec, type OptimizeReport } from "../convert/optimize";
 import { tagDocument, type TagReport } from "../access/tag";
 import { fitToSheet } from "../pages/impose";
+import { labelsFor, writeLabels } from "../pages/labels";
+import { drawBackground } from "../pages/background";
+import { toGrayscale, type GrayJpeg } from "../pages/gray";
+import { canvasGrayJpeg } from "../convert/codec";
 import { EMPTY_FORM, keyName, keySpace } from "../forms/model";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
@@ -137,6 +141,8 @@ export type DocOptions = {
   now?: Date;
   /** Where each page stands in the whole document, for page numbers when only some are built (printing). */
   numbering?: { positions: number[]; total: number };
+  /** Makes a JPEG grey (browser: canvas); without it, photos keep their colours in the file and look grey. */
+  grayJpeg?: GrayJpeg;
   /** Who checks comments here: the name on check marks. */
   author?: string;
 };
@@ -413,6 +419,14 @@ export async function buildPdf(
     const { missing } = await embedStandardFonts(out, bundledFont);
     tagged.conforms = !missing.length && !tagged.figuresWithoutAlt && !!title;
   }
+  // The page numbers readers show: those of the whole document, for the pages taken.
+  if (settings.labels?.length) {
+    const all = labelsFor(settings.labels, docOptions.numbering?.total ?? pages.length);
+    writeLabels(out, pages.map((_, i) => all[docOptions.numbering?.positions[i] ?? i] ?? String(i + 1)));
+  }
+  if (settings.background) await drawBackground(out, settings.background);
+  // Grey after the background, so it is grey too; with the codec, photos are made grey as well.
+  if (settings.grayscale) await toGrayscale(out, docOptions.grayJpeg ?? (typeof OffscreenCanvas === "undefined" ? undefined : canvasGrayJpeg));
   // Another paper size last of all the drawing: headers and stamps shrink with the page they are on.
   if (settings.paper) fitToSheet(out, settings.paper);
   dropUnreachable(out);

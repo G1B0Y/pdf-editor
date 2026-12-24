@@ -5201,3 +5201,131 @@ select.fm-input:not([multiple]) {
 .replace-grid {
   margin-top: 4px;
 }
+
+/* A page's background: multiplied with the drawn page, it tints the white paper and leaves ink dark. */
+.back-layer {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+.back-layer img {
+  position: absolute;
+  max-width: none;
+}
+.desk-column[data-gray="true"] .paper-page {
+  filter: grayscale(1);
+}
+
+/* ---------- Page numbers and background ---------- */
+
+.labels-rows {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.labels-row {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(7rem, 1fr) 5.5rem 5.5rem 36px;
+  align-items: end;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.labels-remove {
+  margin-bottom: 2px;
+}
+.labels-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.labels-add {
+  justify-self: start;
+  align-self: flex-start;
+  margin-top: 6px;
+}
+.labels-preview {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .labels-row {
+    grid-template-columns: 1fr 1fr;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .labels-remove {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+.back-body {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.back-preview {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 200px;
+  min-height: 200px;
+  border-radius: var(--r-2, 8px);
+  background: var(--desk, #eef0f3);
+}
+.back-sheet {
+  position: relative;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(20, 24, 33, 0.18);
+}
+.back-fill {
+  position: absolute;
+  inset: 0;
+}
+.back-fill img {
+  position: absolute;
+  max-width: none;
+}
+.back-lines {
+  position: absolute;
+  inset: 14% 14% auto;
+  display: grid;
+  gap: 7px;
+}
+.back-lines span {
+  height: 4px;
+  border-radius: 2px;
+  background: #3a3f4b;
+}
+.back-lines span:first-child {
+  width: 55%;
+  height: 6px;
+}
+.back-lines span:last-child {
+  width: 70%;
+}
+.back-controls {
+  flex: 1;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.back-image {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.back-remove {
+  margin-right: auto;
+}
+@media (max-width: 640px) {
+  .back-body {
+    flex-direction: column;
+  }
+  .back-preview {
+    width: 100%;
+  }
+}

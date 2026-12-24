@@ -37,7 +37,9 @@ import { MoreHorizontal, ListChecks, MessageSquareShare, MessageSquarePlus } fro
 import { Menu } from "./components/Menu";
 import { SummaryDialog } from "./review/SummaryDialog";
 import { BatchDialog } from "./batch/BatchDialog";
-import { Accessibility, Files, ScanLine, LayoutGrid, Replace, Scaling, ArrowDownUp } from "lucide-react";
+import { Accessibility, Files, ScanLine, LayoutGrid, Replace, Scaling, ArrowDownUp, ListOrdered, PaintBucket, Contrast } from "lucide-react";
+import { BackgroundDialog, LabelsDialog } from "./pages/StyleDialogs";
+import { labelsFor } from "./pages/labels";
 import { ImposeDialog, InterleaveDialog, PaperDialog, ReplaceDialog } from "./pages/ImposeDialogs";
 import { impose, sheetOf, SHEETS, type ImposeOptions } from "./pages/impose";
 import { likelyPaper } from "./deliver/print";
@@ -294,7 +296,7 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
   /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
   const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | "scan" | "impose" | "paper" | "interleave" | "replace" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | "scan" | "impose" | "paper" | "interleave" | "replace" | "labels" | "background" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -448,8 +450,8 @@ export default function App() {
           message: `«${name}» se puede ver y ordenar, pero su estructura interna no permite descargarlo modificado. Prueba a imprimirlo como PDF desde el navegador y abrir esa copia.`,
         });
       });
-      const [outline, info] = await Promise.all([readOutline(proxy), readInfo(proxy)]);
-      return { id, name, bytes, password, proxy, sizes, lib, outline, info };
+      const [outline, info, labels] = await Promise.all([readOutline(proxy), readInfo(proxy), proxy.getPageLabels().catch(() => null)]);
+      return { id, name, bytes, password, proxy, sizes, lib, outline, info, ...(labels?.length ? { labels } : {}) };
     },
     [askPassword, notify],
   );
@@ -2314,6 +2316,13 @@ export default function App() {
     return { from: Math.min(...at) + 1, to: Math.max(...at) + 1 };
   }, [selected, pages, curIndex]);
 
+  // The first page as seen, for the background's preview.
+  const firstSeen = useMemo(() => {
+    const p = pages[0];
+    const d = p && state.docs[p.docId];
+    return d ? pageView(d.sizes[p.index], p.rotation, p.crop).seen : { width: 595, height: 842 };
+  }, [pages, state.docs]);
+
   // ---------- Attachments ----------
   // Those the open files carry, read once per file; the document's list is that, unless changed here.
   const [fileAtts, setFileAtts] = useState<{ key: string; doc: Attachment[]; page: Array<Attachment & { pageId: string }> } | null>(null);
@@ -2593,6 +2602,22 @@ export default function App() {
     { label: "Reemplazar páginas…", icon: <Replace size={16} aria-hidden="true" />, run: () => setDialog("replace") },
     { label: state.doc.paper ? `Tamaño del papel: ${SHEETS[state.doc.paper].label}…` : "Tamaño del papel…", icon: <Scaling size={16} aria-hidden="true" />, run: () => setDialog("paper") },
     { label: "Varias páginas por hoja o folleto…", icon: <LayoutGrid size={16} aria-hidden="true" />, run: () => setDialog("impose") },
+    { label: "Numeración de páginas…", icon: <ListOrdered size={16} aria-hidden="true" />, run: () => setDialog("labels") },
+    { label: state.doc.background ? "Fondo de página: puesto…" : "Fondo de página…", icon: <PaintBucket size={16} aria-hidden="true" />, run: () => setDialog("background") },
+    {
+      label: state.doc.grayscale ? "Volver a los colores" : "Pasar a escala de grises",
+      icon: <Contrast size={16} aria-hidden="true" />,
+      run: () => {
+        const grayscale = !state.doc.grayscale;
+        dispatch({ type: "setDoc", patch: { grayscale } });
+        const version = state.version + 1;
+        notify({
+          message: grayscale ? "Al descargar, las páginas quedarán en escala de grises." : "Las páginas se descargan con sus colores.",
+          action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+          version,
+        });
+      },
+    },
     { label: "Accesibilidad…", icon: <Accessibility size={16} aria-hidden="true" />, run: () => setDialog("access") },
     { label: "Procesar varios PDF…", icon: <Files size={16} aria-hidden="true" />, run: () => setDialog("batch") },
     { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
@@ -2642,8 +2667,17 @@ export default function App() {
   ];
 
   const decor = useMemo(
-    () => ({ header: state.doc.header, watermark: state.doc.watermark, bates: state.doc.bates ?? null, file: stripExt(docName), date: todayLabel() }),
-    [state.doc.header, state.doc.watermark, state.doc.bates, docName],
+    () => ({
+      header: state.doc.header,
+      watermark: state.doc.watermark,
+      bates: state.doc.bates ?? null,
+      file: stripExt(docName),
+      date: todayLabel(),
+      background: state.doc.background ?? null,
+      gray: !!state.doc.grayscale,
+      labels: state.doc.labels?.length ? labelsFor(state.doc.labels, pages.length) : null,
+    }),
+    [state.doc.header, state.doc.watermark, state.doc.bates, state.doc.background, state.doc.grayscale, state.doc.labels, pages.length, docName],
   );
 
   const goToAnn = useCallback((id: string) => {
@@ -3346,6 +3380,39 @@ export default function App() {
           setDialog(null);
           const version = state.version + 1;
           notify({ message: "Caras intercaladas.", action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) }, version });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <LabelsDialog
+        open={dialog === "labels"}
+        value={state.doc.labels ?? null}
+        count={pages.length}
+        onApply={(labels) => {
+          setDialog(null);
+          if (JSON.stringify(state.doc.labels ?? null) === JSON.stringify(labels)) return;
+          dispatch({ type: "setDoc", patch: { labels } });
+          const version = state.version + 1;
+          notify({
+            message: labels ? `Páginas numeradas: ${labelsFor(labels, pages.length).slice(0, 3).join(", ")}…` : "Las páginas se numeran 1, 2, 3…",
+            action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+            version,
+          });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <BackgroundDialog
+        open={dialog === "background"}
+        value={state.doc.background ?? null}
+        page={firstSeen}
+        onApply={(background) => {
+          setDialog(null);
+          dispatch({ type: "setDoc", patch: { background } });
+          const version = state.version + 1;
+          notify({
+            message: background ? "Fondo puesto en todas las páginas." : "Fondo quitado.",
+            action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+            version,
+          });
         }}
         onClose={() => setDialog(null)}
       />

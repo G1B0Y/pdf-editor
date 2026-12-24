@@ -360,7 +360,7 @@ const TEXT_COLORS = [
   { value: "#c62828", name: "Rojo" },
 ];
 
-function Swatches({ label, colors, value, onChange }: { label: string; colors: { value: string; name: string }[]; value: string; onChange: (c: string) => void }) {
+export function Swatches({ label, colors, value, onChange }: { label: string; colors: { value: string; name: string }[]; value: string; onChange: (c: string) => void }) {
   return (
     <div className="f-field">
       <span className="f-label" id={`sw-${label}`}>

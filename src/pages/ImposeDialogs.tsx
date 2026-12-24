@@ -7,7 +7,7 @@ import { interleave } from "./interleave";
 const SHEET_KEYS = Object.keys(SHEETS) as SheetName[];
 
 /** A row of choices, one of them on. */
-function Chips<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: Array<{ value: T; label: string }>; onChange: (v: T) => void }) {
+export function Chips<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: Array<{ value: T; label: string }>; onChange: (v: T) => void }) {
   const id = useId();
   return (
     <div className="f-field">

@@ -30,6 +30,14 @@ export async function pdfTexts(bytes: Uint8Array, password?: string) {
 
 export const pdfLib = (bytes: Uint8Array) => PDFDocument.load(bytes);
 
+/** The page numbers a reader shows (i, ii, 1, 2…), or null when the file has none of its own. */
+export async function pdfLabels(bytes: Uint8Array) {
+  const doc = await pdfjs.getDocument({ data: bytes.slice(), verbosity: 0 }).promise;
+  const labels = await doc.getPageLabels();
+  await doc.loadingTask.destroy();
+  return labels;
+}
+
 export class App {
   /** Console errors that a test expects (a damaged file makes pdf.js complain, for instance). */
   allowed: RegExp[] = [];

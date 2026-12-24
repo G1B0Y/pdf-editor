@@ -108,3 +108,23 @@ export const canvasEncode: Encode = async (img, maxW, maxH) => {
   const blob = await canvas.convertToBlob({ type, quality: 0.85 });
   return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: type };
 };
+
+/** A colour JPEG made grey with the browser's canvas, the same size (for the grey download). */
+export const canvasGrayJpeg = async (jpeg: Uint8Array, w: number, h: number): Promise<Uint8Array | null> => {
+  const bitmap = await createImageBitmap(new Blob([jpeg as BlobPart], { type: "image/jpeg" }), { colorSpaceConversion: "none" });
+  try {
+    if (bitmap.width !== w || bitmap.height !== h) return null;
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0);
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = Math.round(0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]);
+    ctx.putImageData(img, 0, 0);
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 });
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    bitmap.close();
+  }
+};

@@ -2,6 +2,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PDFDocument } from "pdf-lib";
 import type { PageSize } from "./lib/pdf";
 import { interleave } from "./pages/interleave";
+import { isPlain, rangesFromLabels } from "./pages/labels";
 import type { Ann, Thread } from "./annotations/types";
 import type { FieldValue } from "./forms/fields";
 import type { FormDesign } from "./forms/model";
@@ -23,6 +24,8 @@ export type SourceDoc = {
   info?: Partial<Meta>;
   /** A page Pliego made itself: it names nothing and is never a scan. */
   blank?: boolean;
+  /** The numbers the file shows for its pages (i, ii, 1, 2…), if it has its own. */
+  labels?: string[];
 };
 
 /** One page as it sits in the document being built: where it comes from and how far it was turned. */
@@ -176,7 +179,10 @@ export function reducer(state: State, action: Action): State {
         // A file that needed a password to open keeps asking for it.
         const pw = action.docs[0]?.password;
         const security = pw ? { userPassword: pw, ownerPassword: "", permissions: null } : state.doc.security;
-        const doc: DocSettings = { ...state.doc, bookmarks, meta: { ...state.doc.meta, ...info }, security };
+        // Its own page numbers (i, ii, then 1, 2…) go on with it.
+        const own = action.docs.length === 1 ? action.docs[0].labels : undefined;
+        const labels = own && own.length === action.docs[0].sizes.length && !isPlain(own) ? rangesFromLabels(own) : state.doc.labels;
+        const doc: DocSettings = { ...state.doc, bookmarks, meta: { ...state.doc.meta, ...info }, security, ...(labels ? { labels } : {}) };
         return {
           ...state,
           docs,

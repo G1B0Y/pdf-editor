@@ -3,6 +3,8 @@ import type { PageRef, SourceDoc } from "../store";
 import { pageView } from "../pages/geometry";
 import { pageFacts } from "../pages/decor";
 import { DecorLayer } from "../pages/DecorLayer";
+import { BackLayer } from "../pages/BackLayer";
+import type { Background } from "../pages/background";
 import type { Bates, HeaderFooter, Watermark } from "../pages/types";
 import { PageCanvas } from "./PageCanvas";
 import { prefersReducedMotion } from "../lib/presence";
@@ -50,7 +52,17 @@ type Props = {
   /** The file's notes with no look of their own, by page. */
   pins?: Map<string, FilePin[]>;
   /** Header, footer and watermark of the whole document, shown as they will print. */
-  decor: { header: HeaderFooter | null; watermark: Watermark | null; bates: Bates | null; file: string; date: string };
+  decor: {
+    header: HeaderFooter | null;
+    watermark: Watermark | null;
+    bates: Bates | null;
+    file: string;
+    date: string;
+    /** A colour or picture behind every page, the pages in grey, and the numbers readers show. */
+    background?: Background | null;
+    gray?: boolean;
+    labels?: string[] | null;
+  };
   layout?: Layout;
   /** Pages drawn light on dark, for reading at night. */
   night?: boolean;
@@ -153,7 +165,7 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
           control.dispatch({ type: "selectAnn", id: null });
       }}
     >
-      <div className="desk-column" key={dealKey} data-layout={layout}>
+      <div className="desk-column" key={dealKey} data-layout={layout} data-gray={decor.gray || undefined}>
         {pages.map((p, i) => {
           const doc = docs[p.docId];
           const v = pageView(doc.sizes[p.index], p.rotation, p.crop);
@@ -178,6 +190,15 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
               <div className="paper paper-page" data-cropped={!!p.crop} style={{ width: w, height: h }}>
                 <div className="paper-full" style={{ width: fw, height: fh, left: -Math.round(v.shown.x * k), top: -Math.round(v.shown.y * k) }}>
                 <PageCanvas doc={doc} index={p.index} width={fw} rotation={p.rotation} />
+                {decor.background && (
+                  <BackLayer
+                    background={decor.background}
+                    left={Math.round(v.shown.x * k)}
+                    top={Math.round(v.shown.y * k)}
+                    width={w}
+                    height={h}
+                  />
+                )}
                 {!form.design && (
                   <FormLayer
                     fields={form.byPage.get(p.id) ?? NO_FIELDS}
@@ -233,7 +254,15 @@ export const Desk = forwardRef<DeskHandle, Props>(function Desk(
                 />
               </div>
               <figcaption className="page-num">
-                {i + 1} <span className="of">de {pages.length}</span>
+                {decor.labels && decor.labels[i] !== String(i + 1) ? (
+                  <>
+                    {decor.labels[i] || "Sin número"} <span className="of">(página {i + 1} de {pages.length})</span>
+                  </>
+                ) : (
+                  <>
+                    {i + 1} <span className="of">de {pages.length}</span>
+                  </>
+                )}
               </figcaption>
             </figure>
           );

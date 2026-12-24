@@ -1,4 +1,6 @@
 import type { SheetName } from "./impose";
+import type { LabelRange } from "./labels";
+import type { Background } from "./background";
 import type { Cleanup } from "../security/sanitize";
 import type { Box, Thread } from "../annotations/types";
 import { EMPTY_FORM, type FormDesign } from "../forms/model";
@@ -106,6 +108,12 @@ export type DocSettings = {
   optimize: OptimizeLevel | null;
   /** Every page made this paper size on download, what it shows scaled to fit; left out: as each page is. */
   paper?: SheetName | null;
+  /** The numbers readers show for the pages (i, ii, then 1, 2…); left out: 1, 2, 3. */
+  labels?: LabelRange[] | null;
+  /** Every page turned to shades of grey on download. */
+  grayscale?: boolean;
+  /** A colour or picture behind every page. */
+  background?: Background | null;
   /** Notes and the file's own annotations are made part of the page on download. */
   flattenAnnots?: boolean;
   /** Files attached to the document; left out: those the open files have. */
