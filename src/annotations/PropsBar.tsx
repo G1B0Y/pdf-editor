@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EyeOff, Bold, ClipboardCopy, Copy, Download, ExternalLink, Highlighter, ImageUp, Italic, Link2, MessageSquarePlus, Pencil, RotateCcw, Ruler, ScanSearch, ScanText, Strikethrough, Trash2, Underline } from "lucide-react";
+import { EyeOff, Bold, ClipboardCopy, Copy, Download, ExternalLink, Highlighter, ImageUp, Italic, Link2, MessageSquarePlus, Pencil, RotateCcw, Ruler, ScanSearch, ScanText, Strikethrough, Table, Trash2, Underline } from "lucide-react";
 import { usePresence } from "../lib/presence";
 import { canUseLocalFonts, fontLabel, localId } from "./fonts";
 import { FONT_SIZES, INK_COLORS, MARKER_COLORS, NOTE_COLORS, STAMPS, WIDTHS, type AnnKind, type MarkKind, type ToolProps } from "./types";
@@ -7,7 +7,7 @@ import { FONT_SIZES, INK_COLORS, MARKER_COLORS, NOTE_COLORS, STAMPS, WIDTHS, typ
 type Ctx = AnnKind | "signature" | "edittext" | "textsel" | null;
 
 /** What can be done with text chosen on the page. */
-export type TextActions = { copy: () => void; mark: (kind: MarkKind) => void; comment: () => void };
+export type TextActions = { copy: () => void; copyTable: () => void; mark: (kind: MarkKind) => void; comment: () => void };
 
 /** What can be done with a selected picture: another in its place, save it, and for one of the page's own, undo the edit. */
 export type ImageActions = { replace: () => void; save: () => void; restore?: () => void };
@@ -71,6 +71,10 @@ export function PropsBar(props: Props) {
         <button type="button" className="pb-text" onClick={textActions.copy}>
           <ClipboardCopy size={16} aria-hidden="true" />
           Copiar
+        </button>
+        <button type="button" className="pb-text" onClick={textActions.copyTable} title="Copia el texto elegido en filas y columnas, para pegarlo en Excel o Word">
+          <Table size={16} aria-hidden="true" />
+          Copiar tabla
         </button>
         <span className="pb-sep" aria-hidden="true" />
         <button type="button" className="pb-text" onClick={() => textActions.mark("highlight")}>

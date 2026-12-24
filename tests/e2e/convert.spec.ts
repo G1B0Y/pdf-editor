@@ -16,7 +16,7 @@ const dialog = (app: App, name: string) => app.page.getByRole("dialog", { name }
 
 /** Chooses a format in «Exportar como» and downloads what it makes. */
 async function exportAs(app: App, format: RegExp, setup?: (d: ReturnType<typeof dialog>) => Promise<void>) {
-  await fromMenu(app, "Exportar como Word, imagen o texto…");
+  await fromMenu(app, "Exportar como Word, Excel, imagen o texto…");
   const d = dialog(app, "Exportar como");
   await d.getByRole("radio", { name: format }).check();
   await setup?.(d);
@@ -96,7 +96,7 @@ test.describe("Exportar como", () => {
   test("Word: el texto con su letra, color, párrafos, columnas y las fotos", async ({ app, page }) => {
     await app.open("factura-chrome.pdf");
     await app.add("fotos.pdf");
-    await fromMenu(app, "Exportar como Word, imagen o texto…");
+    await fromMenu(app, "Exportar como Word, Excel, imagen o texto…");
     const d = dialog(app, "Exportar como");
     await expect(d.getByRole("radio", { name: /Word/ })).toBeChecked();
     // Pictures only ask for a resolution.
@@ -154,7 +154,7 @@ test.describe("Exportar como", () => {
 
   test("un escaneo sin texto reconocido avisa en vez de dar un archivo vacío", async ({ app, page }) => {
     await app.open("escaneado.pdf");
-    await fromMenu(app, "Exportar como Word, imagen o texto…");
+    await fromMenu(app, "Exportar como Word, Excel, imagen o texto…");
     const d = dialog(app, "Exportar como");
     await d.getByRole("radio", { name: /^Texto/ }).check();
     let downloaded = false;
@@ -198,7 +198,7 @@ test.describe("Fase 10 en el móvil", () => {
     await expect(opt.locator(".opt-size[data-busy]")).toHaveCount(0, { timeout: 30_000 });
     await noHorizontalOverflow(page);
     await opt.getByRole("button", { name: "Cancelar" }).click();
-    await fromMenu(app, "Exportar como Word, imagen o texto…");
+    await fromMenu(app, "Exportar como Word, Excel, imagen o texto…");
     const d = dialog(app, "Exportar como");
     await d.getByRole("radio", { name: /Imágenes PNG/ }).check();
     await noHorizontalOverflow(page);

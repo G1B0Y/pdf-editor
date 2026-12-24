@@ -82,7 +82,8 @@ import { isMarkup, stripMarkup } from "./deliver/print";
 import { LEVELS, type OptimizeLevel } from "./convert/optimize";
 import { DATA_FORMATS, DataError, applyData, clearedValues, dataBytes, formEntries, readData, writeData, type DataFormat } from "./forms/data";
 import { nudge, type DesignControl } from "./forms/DesignLayer";
-import { pageGlyphs } from "./annotations/highlightText";
+import { canvasMeasure, glyphsFromLines, pageGlyphs } from "./annotations/highlightText";
+import { piecesFromGlyphs, tableIn, toHtml, toTsv } from "./convert/tables";
 import { LinkDialog } from "./links/LinkDialog";
 import { FlattenDialog } from "./deliver/FlattenDialog";
 import { AttachmentsDialog } from "./deliver/AttachmentsDialog";
@@ -1391,6 +1392,38 @@ export default function App() {
     [notify],
   );
 
+  /** The selected text in rows and columns: tabs for spreadsheets, an HTML table for word processors. */
+  const copyTable = useCallback(
+    async (sel: TextSel) => {
+      const ref = pages.find((p) => p.id === sel.pageId);
+      if (!ref) return;
+      const doc = docs[ref.docId];
+      const ocr = state.ocr[`${ref.docId}:${ref.index}`];
+      const glyphs = [...(await pageGlyphs(doc.id, doc.proxy, ref.index).catch(() => [])), ...(ocr?.length ? glyphsFromLines(ocr, canvasMeasure) : [])];
+      const rows = tableIn(piecesFromGlyphs(glyphs), union(sel.rects));
+      if (!rows.length) {
+        notify({ tone: "error", message: "No se pudo leer el texto elegido en filas y columnas. Usa Copiar para llevarlo como texto." });
+        return;
+      }
+      const tsv = toTsv(rows);
+      try {
+        if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              "text/plain": new Blob([tsv], { type: "text/plain" }),
+              "text/html": new Blob([toHtml(rows)], { type: "text/html" }),
+            }),
+          ]);
+        } else await navigator.clipboard.writeText(tsv);
+        const cols = Math.max(...rows.map((r) => r.length));
+        notify({ message: `Tabla copiada: ${rows.length === 1 ? "1 fila" : `${rows.length} filas`} y ${cols === 1 ? "1 columna" : `${cols} columnas`}. Pégala en Excel o en Word.` });
+      } catch {
+        notify({ tone: "error", message: "El navegador no dejó copiar la tabla. Prueba otra vez, o expórtala con Documento, Exportar como Word, Excel, imagen o texto." });
+      }
+    },
+    [pages, docs, state.ocr, notify],
+  );
+
   const markText = useCallback(
     (sel: TextSel, kind: MarkKind) => {
       const ann = {
@@ -1412,6 +1445,7 @@ export default function App() {
     if (!textSel) return undefined;
     return {
       copy: () => copyText(textSel.text),
+      copyTable: () => copyTable(textSel),
       mark: (kind) => {
         dispatch({ type: "addAnn", ann: markText(textSel, kind) });
         setTextSel(null);
@@ -1441,7 +1475,7 @@ export default function App() {
         openNote(note.id);
       },
     };
-  }, [textSel, copyText, markText, pages, docs, toolProps.note, author, openNote]);
+  }, [textSel, copyText, copyTable, markText, pages, docs, toolProps.note, author, openNote]);
 
   const duplicateAnn = useCallback(() => {
     if (!selectedAnn) return;
@@ -2096,9 +2130,16 @@ export default function App() {
           });
           return;
         }
+        if (out.noTables) {
+          notify({
+            tone: "error",
+            message: "No se encontraron tablas en estas páginas: texto en columnas alineadas, en dos filas o más. Para copiar una parte como tabla, selecciona su texto y elige Copiar tabla.",
+          });
+          return;
+        }
         downloadBytes(out.bytes, out.name, out.type);
         setDialog(null);
-        notify({ message: `Exportado: ${out.name}` });
+        notify({ message: out.tables ? `Exportado: ${out.name}, con ${out.tables === 1 ? "1 tabla" : `${out.tables} tablas`}.` : `Exportado: ${out.name}` });
       } catch (err) {
         console.error(err);
         notify({ tone: "error", message: failMessage(err, "No se pudo exportar el documento.") });
@@ -2382,7 +2423,7 @@ export default function App() {
       run: () => setDialog("optimize"),
       separatorBefore: true,
     },
-    { label: "Exportar como Word, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
+    { label: "Exportar como Word, Excel, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
     { label: "Accesibilidad…", icon: <Accessibility size={16} aria-hidden="true" />, run: () => setDialog("access") },
     { label: "Procesar varios PDF…", icon: <Files size={16} aria-hidden="true" />, run: () => setDialog("batch") },
     { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
