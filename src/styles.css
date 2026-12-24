@@ -5153,3 +5153,51 @@ select.fm-input:not([multiple]) {
 .scan-options .scan-reset {
   align-self: flex-start;
 }
+
+/* ---------- Sheets, paper and pages from another file ---------- */
+
+.impose-preview {
+  width: 200px;
+}
+.impose-sketch {
+  width: 170px;
+  height: 170px;
+}
+.impose-sheet {
+  fill: var(--paper);
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+.impose-cell {
+  fill: var(--cyan-wash);
+  stroke: var(--cyan);
+  stroke-width: 0.8;
+}
+.impose-blank {
+  fill: none;
+  stroke-dasharray: 3 2;
+}
+.impose-sketch text {
+  fill: var(--cyan-ink);
+  font-weight: 700;
+}
+.impose-fold {
+  stroke: var(--graphite);
+  stroke-width: 0.8;
+  stroke-dasharray: 4 3;
+}
+.pick-pdf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+.pick-pdf-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--t-13);
+}
+.replace-grid {
+  margin-top: 4px;
+}

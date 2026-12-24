@@ -37,7 +37,10 @@ import { MoreHorizontal, ListChecks, MessageSquareShare, MessageSquarePlus } fro
 import { Menu } from "./components/Menu";
 import { SummaryDialog } from "./review/SummaryDialog";
 import { BatchDialog } from "./batch/BatchDialog";
-import { Accessibility, Files, ScanLine } from "lucide-react";
+import { Accessibility, Files, ScanLine, LayoutGrid, Replace, Scaling, ArrowDownUp } from "lucide-react";
+import { ImposeDialog, InterleaveDialog, PaperDialog, ReplaceDialog } from "./pages/ImposeDialogs";
+import { impose, sheetOf, SHEETS, type ImposeOptions } from "./pages/impose";
+import { likelyPaper } from "./deliver/print";
 import { ScanDialog, PREVIEW_DPI, type ScanRequest } from "./scan/ScanDialog";
 import { enhance, toRgba, type Enhanced, type Rgba } from "./scan/enhance";
 import { scanPdf } from "./scan/pdf";
@@ -291,7 +294,7 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
   /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
   const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | "scan" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | "scan" | "impose" | "paper" | "interleave" | "replace" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -302,6 +305,7 @@ export default function App() {
   const [splitBusy, setSplitBusy] = useState<string | null>(null);
   const [convertBusy, setConvertBusy] = useState<string | null>(null);
   const [scanBusy, setScanBusy] = useState<string | null>(null);
+  const [imposeBusy, setImposeBusy] = useState<string | null>(null);
   /** The note whose text is written next in the comments panel. */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
   const [author, setAuthor] = useState(() => localStorage.getItem(AUTHOR_KEY) ?? "");
@@ -2241,6 +2245,75 @@ export default function App() {
     [selected, currentRef, pages, docs, pagePixels, loadBytes, notify],
   );
 
+  // ---------- Sheets and paper ----------
+
+  /** The document laid out on sheets for printing, downloaded as a new file. */
+  const downloadImposed = useCallback(
+    async (o: ImposeOptions) => {
+      if (!pages.length) return;
+      setImposeBusy("Preparando…");
+      try {
+        // What the pages show, notes and answers drawn in: only what is drawn goes onto the sheets.
+        const { bytes } = await buildPdf(
+          pages,
+          docs,
+          state.anns,
+          { fields: { ...state.fields, ...formModel.computed }, flatten: true, ocr: state.ocr },
+          { settings: { ...state.doc, security: null, optimize: null, pdfa: false, access: null, flattenAnnots: true }, rasterize },
+        );
+        const out = await impose(bytes, o);
+        const base = stripExt(docName) || "documento";
+        const name = o.layout === "booklet" ? `${base} (folleto).pdf` : `${base} (${o.layout} por hoja).pdf`;
+        downloadBytes(out, name);
+        setDialog(null);
+        notify({ message: `Descargado: ${name}` });
+      } catch (err) {
+        console.error(err);
+        notify({ tone: "error", message: failMessage(err, "No se pudo preparar el PDF para imprimir.") });
+      } finally {
+        setImposeBusy(null);
+      }
+    },
+    [pages, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, rasterize, docName, notify],
+  );
+
+  /** What paper the pages are now, said in words. */
+  const paperSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of pages) {
+      const seen = pageView(docs[p.docId].sizes[p.index], p.rotation, p.crop).seen;
+      const k = sheetOf(seen.width, seen.height);
+      const label = k ? SHEETS[k].label : "otro tamaño";
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts]
+      .map(([label, n]) => `${n === 1 ? "1 página" : `${n} páginas`} ${label === "otro tamaño" ? "de otro tamaño" : label}`)
+      .join(", ");
+  }, [pages, docs]);
+
+  /** Another PDF, opened to take pages from (asking its password if it has one). */
+  const pickPdf = useCallback(
+    async (file: File) => {
+      if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+        notify({ tone: "error", message: `«${file.name}» no es un PDF.` });
+        return null;
+      }
+      try {
+        return await loadBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+      } catch (err) {
+        console.error(err);
+        notify({ tone: "error", message: failMessage(err, `No se pudo abrir «${file.name}».`) });
+        return null;
+      }
+    },
+    [loadBytes, notify],
+  );
+
+  const pageRange = useMemo(() => {
+    const at = selected.length > 1 ? selected.map((id) => pages.findIndex((p) => p.id === id)).filter((i) => i >= 0) : [curIndex];
+    return { from: Math.min(...at) + 1, to: Math.max(...at) + 1 };
+  }, [selected, pages, curIndex]);
+
   // ---------- Attachments ----------
   // Those the open files carry, read once per file; the document's list is that, unless changed here.
   const [fileAtts, setFileAtts] = useState<{ key: string; doc: Attachment[]; page: Array<Attachment & { pageId: string }> } | null>(null);
@@ -2516,6 +2589,10 @@ export default function App() {
     },
     { label: "Exportar como Word, Excel, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
     { label: "Mejorar escaneo…", icon: <ScanLine size={16} aria-hidden="true" />, run: () => setDialog("scan") },
+    { label: "Intercalar caras…", icon: <ArrowDownUp size={16} aria-hidden="true" />, run: () => setDialog("interleave") },
+    { label: "Reemplazar páginas…", icon: <Replace size={16} aria-hidden="true" />, run: () => setDialog("replace") },
+    { label: state.doc.paper ? `Tamaño del papel: ${SHEETS[state.doc.paper].label}…` : "Tamaño del papel…", icon: <Scaling size={16} aria-hidden="true" />, run: () => setDialog("paper") },
+    { label: "Varias páginas por hoja o folleto…", icon: <LayoutGrid size={16} aria-hidden="true" />, run: () => setDialog("impose") },
     { label: "Accesibilidad…", icon: <Accessibility size={16} aria-hidden="true" />, run: () => setDialog("access") },
     { label: "Procesar varios PDF…", icon: <Files size={16} aria-hidden="true" />, run: () => setDialog("batch") },
     { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
@@ -3239,6 +3316,58 @@ export default function App() {
         busy={convertBusy}
         onClose={() => setDialog(null)}
         onConvert={convertTo}
+      />
+      <ImposeDialog
+        open={dialog === "impose"}
+        pages={pages.length}
+        paper={likelyPaper(navigator.language)}
+        busy={imposeBusy}
+        onApply={downloadImposed}
+        onClose={() => setDialog(null)}
+      />
+      <PaperDialog
+        open={dialog === "paper"}
+        value={state.doc.paper ?? null}
+        sizes={paperSummary}
+        onApply={(paper) => {
+          setDialog(null);
+          if ((state.doc.paper ?? null) === paper) return;
+          dispatch({ type: "setDoc", patch: { paper } });
+          notify({ message: paper ? `Al descargar, las páginas serán ${SHEETS[paper].label}.` : "Las páginas se descargan con su tamaño." });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <InterleaveDialog
+        open={dialog === "interleave"}
+        pages={pages.length}
+        pick={pickPdf}
+        onApply={({ other, reverse }) => {
+          dispatch({ type: "interleave", docs: other ? [other] : undefined, reverse });
+          setDialog(null);
+          const version = state.version + 1;
+          notify({ message: "Caras intercaladas.", action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) }, version });
+        }}
+        onClose={() => setDialog(null)}
+      />
+      <ReplaceDialog
+        open={dialog === "replace"}
+        pages={pages.length}
+        from={pageRange.from}
+        to={pageRange.to}
+        pick={pickPdf}
+        onApply={({ other, from, to, start }) => {
+          const map = Object.fromEntries(pages.slice(from - 1, to).map((p, i) => [p.id, { docId: other.id, index: start - 1 + i }]));
+          dispatch({ type: "replacePages", docs: [other], map });
+          setDialog(null);
+          const n = to - from + 1;
+          const version = state.version + 1;
+          notify({
+            message: n === 1 ? "Página reemplazada." : `${n} páginas reemplazadas.`,
+            action: { label: "Deshacer", run: () => dispatch({ type: "undo", ifVersion: version }) },
+            version,
+          });
+        }}
+        onClose={() => setDialog(null)}
       />
       <ScanDialog
         open={dialog === "scan"}

@@ -55,6 +55,7 @@ import { filledSource, hasForm, rebuildForm } from "../forms/fill";
 import { calcOrder, writeFields, type FieldPlace } from "../forms/write";
 import { optimize, type Codec, type OptimizeReport } from "../convert/optimize";
 import { tagDocument, type TagReport } from "../access/tag";
+import { fitToSheet } from "../pages/impose";
 import { EMPTY_FORM, keyName, keySpace } from "../forms/model";
 import type { Fields, Ocr } from "../store";
 import type { TextLine } from "../textedit/lines";
@@ -412,6 +413,8 @@ export async function buildPdf(
     const { missing } = await embedStandardFonts(out, bundledFont);
     tagged.conforms = !missing.length && !tagged.figuresWithoutAlt && !!title;
   }
+  // Another paper size last of all the drawing: headers and stamps shrink with the page they are on.
+  if (settings.paper) fitToSheet(out, settings.paper);
   dropUnreachable(out);
   const optimized = settings.optimize ? await optimize(out, settings.optimize, docOptions.codec ?? (async () => null)) : undefined;
   // PDF/A last, on the finished file: a password cannot go with it.

@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { PDFDocument } from "pdf-lib";
 import type { PageSize } from "./lib/pdf";
+import { interleave } from "./pages/interleave";
 import type { Ann, Thread } from "./annotations/types";
 import type { FieldValue } from "./forms/fields";
 import type { FormDesign } from "./forms/model";
@@ -99,6 +100,11 @@ export type Action =
    * keeping their place, turn, crop, annotations and bookmarks. Edits to pictures of the old page go.
    */
   | { type: "replacePages"; docs: SourceDoc[]; map: Record<string, { docId: string; index: number }> }
+  /**
+   * Fronts and backs scanned apart, put one after the other: the backs are the second half of the
+   * document, or the pages of files added now; `reverse` when they were scanned from the last.
+   */
+  | { type: "interleave"; docs?: SourceDoc[]; reverse: boolean }
   | { type: "undo"; ifVersion?: number }
   | { type: "redo" }
   | { type: "select"; id: string; mode: "single" | "toggle" | "range" }
@@ -219,6 +225,25 @@ export function reducer(state: State, action: Action): State {
       const pages = state.pages.map((p) => (action.map[p.id] ? { ...p, docId: action.map[p.id].docId, index: action.map[p.id].index } : p));
       const anns = state.anns.filter((a) => !(action.map[a.pageId] && (a.kind === "image" || a.kind === "link") && a.origin));
       return commit({ ...state, docs }, pages, anns.length !== state.anns.length ? { anns } : {});
+    }
+    case "interleave": {
+      const docs = { ...state.docs };
+      let fronts = state.pages;
+      let backs: PageRef[] = [];
+      if (action.docs?.length) {
+        for (const d of action.docs) {
+          docs[d.id] = d;
+          d.sizes.forEach((_, index) => backs.push({ id: uid("p"), docId: d.id, index, rotation: 0 }));
+        }
+      } else {
+        const half = Math.ceil(state.pages.length / 2);
+        fronts = state.pages.slice(0, half);
+        backs = state.pages.slice(half);
+      }
+      if (!backs.length) return state;
+      const pages = interleave(fronts, backs, action.reverse);
+      if (pages.every((p, i) => p === state.pages[i]) && pages.length === state.pages.length) return state;
+      return commit({ ...state, docs }, pages, { selected: [], anchor: null });
     }
     case "rotate": {
       const set = new Set(action.ids);

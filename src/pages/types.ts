@@ -1,3 +1,4 @@
+import type { SheetName } from "./impose";
 import type { Cleanup } from "../security/sanitize";
 import type { Box, Thread } from "../annotations/types";
 import { EMPTY_FORM, type FormDesign } from "../forms/model";
@@ -103,6 +104,8 @@ export type DocSettings = {
   form: FormDesign;
   /** How much lighter the downloaded file is made; null: as it is. */
   optimize: OptimizeLevel | null;
+  /** Every page made this paper size on download, what it shows scaled to fit; left out: as each page is. */
+  paper?: SheetName | null;
   /** Notes and the file's own annotations are made part of the page on download. */
   flattenAnnots?: boolean;
   /** Files attached to the document; left out: those the open files have. */
