@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { PDFDocument } from "pdf-lib";
 import { FilePlus2, Undo2 } from "lucide-react";
-import { initialState, isDirty, reducer, uid, type SourceDoc } from "./store";
+import { initialState, isDirty, reducer, uid, type PageRef, type SourceDoc } from "./store";
 import { PdfOpenError, openPdf } from "./lib/pdf";
 import { buildPdf, downloadBytes, RedactionError, stripExt, type SignRequest } from "./lib/export";
 import { rasterizeRedacted } from "./security/raster";
@@ -37,7 +37,10 @@ import { MoreHorizontal, ListChecks, MessageSquareShare, MessageSquarePlus } fro
 import { Menu } from "./components/Menu";
 import { SummaryDialog } from "./review/SummaryDialog";
 import { BatchDialog } from "./batch/BatchDialog";
-import { Accessibility, Files } from "lucide-react";
+import { Accessibility, Files, ScanLine } from "lucide-react";
+import { ScanDialog, PREVIEW_DPI, type ScanRequest } from "./scan/ScanDialog";
+import { enhance, toRgba, type Enhanced, type Rgba } from "./scan/enhance";
+import { scanPdf } from "./scan/pdf";
 import { AccessDialog } from "./access/AccessDialog";
 import { useAutosave } from "./session/useAutosave";
 import { loadSession } from "./session/db";
@@ -195,6 +198,19 @@ function failMessage(err: unknown, what: string) {
 /** Phones and narrow windows, where side panels become sheets over the page. */
 const narrowScreen = () => window.matchMedia("(max-width: 860px)").matches;
 
+/** A cleaned page as JPEG, through a canvas. */
+async function jpegOf(e: Enhanced): Promise<Uint8Array> {
+  const px = toRgba(e);
+  const canvas = document.createElement("canvas");
+  canvas.width = px.width;
+  canvas.height = px.height;
+  canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.width, px.height), 0, 0);
+  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+  canvas.width = canvas.height = 0;
+  if (!blob) throw new Error("the page could not be saved");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [view, setView] = useState<View>("read");
@@ -275,7 +291,7 @@ export default function App() {
   const [bookmarkFocus, setBookmarkFocus] = useState<string | null>(null);
   /** The scale dialog: open to set the scale, or to calibrate from a distance of this many points. */
   const [scaleDialog, setScaleDialog] = useState<{ calibrating: number | null } | null>(null);
-  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | null>(null);
+  const [dialog, setDialog] = useState<"crop" | "header" | "watermark" | "bates" | "flatten" | "attachments" | "pdfa" | "print" | "split" | "props" | "security" | "hidden" | "sign" | "signatures" | "data" | "optimize" | "convert" | "summary" | "batch" | "access" | "scan" | null>(null);
   /** The certificate used to sign in this session, kept in memory only. */
   const signerRef = useRef<Signer | null>(null);
   /** The signatures each open file came with, checked once when it opened. */
@@ -285,6 +301,7 @@ export default function App() {
   const [findings, setFindings] = useState<Findings | null>(null);
   const [splitBusy, setSplitBusy] = useState<string | null>(null);
   const [convertBusy, setConvertBusy] = useState<string | null>(null);
+  const [scanBusy, setScanBusy] = useState<string | null>(null);
   /** The note whose text is written next in the comments panel. */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
   const [author, setAuthor] = useState(() => localStorage.getItem(AUTHOR_KEY) ?? "");
@@ -991,6 +1008,9 @@ export default function App() {
         .catch(() => undefined);
     }
   }, [docs, notify]);
+
+  const runOcrRef = useRef(runOcr);
+  runOcrRef.current = runOcr;
 
   const currentRef = pages.find((p) => p.id === current) ?? pages[0];
   const currentKey = currentRef ? `${currentRef.docId}:${currentRef.index}` : "";
@@ -2150,6 +2170,77 @@ export default function App() {
     [selected, pages, curIndex, docName, docs, state.anns, state.fields, state.ocr, state.doc, formModel.computed, rasterize, notify],
   );
 
+  // ---------- Improving scans ----------
+
+  /** A page as it is drawn, without annotations: pixels at a resolution (fewer for a huge page). */
+  const pagePixels = useCallback(async (ref: PageRef, dpi: number): Promise<{ img: Rgba; width: number; height: number }> => {
+    const page = await docs[ref.docId].proxy.getPage(ref.index + 1);
+    const base = page.getViewport({ scale: 1 });
+    let scale = dpi / 72;
+    const MAX = 16_000_000;
+    if (base.width * base.height * scale * scale > MAX) scale = Math.sqrt(MAX / (base.width * base.height));
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvas, viewport: vp, background: "#ffffff" }).promise;
+    const img = { width: canvas.width, height: canvas.height, data: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
+    canvas.width = canvas.height = 0;
+    return { img, width: base.width, height: base.height };
+  }, [docs]);
+
+  const scanPreview = useCallback(async () => {
+    const ref = currentRef;
+    if (!ref) throw new Error("no page");
+    return (await pagePixels(ref, PREVIEW_DPI)).img;
+  }, [currentRef, pagePixels]);
+
+
+  const improveScans = useCallback(
+    async (req: ScanRequest) => {
+      const chosen = new Set(selected);
+      const list = req.scope === "page" ? (currentRef ? [currentRef] : []) : req.scope === "selected" ? pages.filter((p) => chosen.has(p.id)) : pages;
+      if (!list.length) return;
+      const dpi = req.settings.mode === "bw" ? 300 : 200;
+      const out: Array<{ width: number; height: number; image: Enhanced }> = [];
+      try {
+        for (let i = 0; i < list.length; i++) {
+          setScanBusy(list.length > 1 ? `Mejorando la página ${i + 1} de ${list.length}…` : "Mejorando…");
+          // A moment for the busy message to show before the work holds up the page.
+          await new Promise((r) => setTimeout(r, 30));
+          const p = list[i];
+          const { img, width, height } = await pagePixels(p, dpi);
+          const quad = req.crop ? (p.id === currentRef?.id && req.quad ? req.quad : "auto") : null;
+          out.push({ width, height, image: enhance(img, { ...req.settings, quad, dpi: (img.width / width) * 72 }) });
+        }
+        setScanBusy("Guardando…");
+        const bytes = await scanPdf(out, jpegOf);
+        // Named as the file its pages came from: the document keeps its name.
+        const doc = await loadBytes(bytes, docs[list[0].docId].name);
+        if (!doc) return;
+        // Pages made here: what OCR can do for them is said below, not as for a scan just opened.
+        checkedDocs.current.add(doc.id);
+        const map = Object.fromEntries(list.map((p, i) => [p.id, { docId: doc.id, index: i }]));
+        dispatch({ type: "replacePages", docs: [doc], map });
+        setDialog(null);
+        const n = list.length;
+        notify({
+          message: `${n === 1 ? "Página mejorada" : `${n} páginas mejoradas`}. Para buscar y copiar su texto, reconócelo.`,
+          action: { label: "Reconocer texto", run: () => runOcrRef.current(list.map((_, i) => ({ docId: doc.id, index: i }))) },
+        });
+      } catch (err) {
+        console.error(err);
+        notify({ tone: "error", message: failMessage(err, "No se pudo mejorar el escaneo.") });
+      } finally {
+        setScanBusy(null);
+      }
+    },
+    [selected, currentRef, pages, docs, pagePixels, loadBytes, notify],
+  );
+
   // ---------- Attachments ----------
   // Those the open files carry, read once per file; the document's list is that, unless changed here.
   const [fileAtts, setFileAtts] = useState<{ key: string; doc: Attachment[]; page: Array<Attachment & { pageId: string }> } | null>(null);
@@ -2424,6 +2515,7 @@ export default function App() {
       separatorBefore: true,
     },
     { label: "Exportar como Word, Excel, imagen o texto…", icon: <FileOutput size={16} aria-hidden="true" />, run: () => setDialog("convert") },
+    { label: "Mejorar escaneo…", icon: <ScanLine size={16} aria-hidden="true" />, run: () => setDialog("scan") },
     { label: "Accesibilidad…", icon: <Accessibility size={16} aria-hidden="true" />, run: () => setDialog("access") },
     { label: "Procesar varios PDF…", icon: <Files size={16} aria-hidden="true" />, run: () => setDialog("batch") },
     { label: "Aplanar…", icon: <Layers size={16} aria-hidden="true" />, run: openFlatten },
@@ -3147,6 +3239,17 @@ export default function App() {
         busy={convertBusy}
         onClose={() => setDialog(null)}
         onConvert={convertTo}
+      />
+      <ScanDialog
+        open={dialog === "scan"}
+        current={curIndex}
+        selected={selected.length}
+        total={pages.length}
+        textPages={!currentScanned}
+        busy={scanBusy}
+        preview={scanPreview}
+        onApply={improveScans}
+        onClose={() => setDialog(null)}
       />
       <PropertiesDialog
         open={dialog === "props"}

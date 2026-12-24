@@ -5057,3 +5057,99 @@ select.fm-input:not([multiple]) {
   display: flex;
   gap: 8px;
 }
+
+/* ---------- Improving scans ---------- */
+
+.dialog-wide:has(.scan) {
+  width: min(800px, calc(100vw - 32px));
+}
+.scan-preview {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 8px;
+  width: 300px;
+  padding: 10px;
+  border-radius: var(--r-surface);
+  background: var(--chrome-2);
+}
+.scan-frame {
+  position: relative;
+  line-height: 0;
+  touch-action: none;
+}
+.scan-frame[data-busy="true"] {
+  width: 200px;
+  height: 260px;
+  background: var(--paper);
+}
+.scan-canvas {
+  max-width: 280px;
+  max-height: 380px;
+  width: auto;
+  height: auto;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.scan-quad {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.scan-quad polygon {
+  fill: rgb(11 122 150 / 0.12);
+  stroke: var(--cyan);
+  stroke-width: 2;
+}
+.scan-handle {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  padding: 0;
+  border: 2px solid var(--cyan);
+  border-radius: 50%;
+  background: var(--paper);
+  cursor: grab;
+  touch-action: none;
+}
+.scan-handle:active {
+  cursor: grabbing;
+}
+.scan-handle:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.scan-options {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.scan-options .f-choice label {
+  align-items: flex-start;
+}
+.scan-options .f-choice label input {
+  margin-top: 3px;
+}
+.scan-options .f-choice label > span {
+  display: grid;
+  gap: 2px;
+}
+.scan-reset {
+  justify-self: start;
+  margin-left: 24px;
+}
+@media (max-width: 640px) {
+  .scan-preview {
+    width: 100%;
+  }
+  .scan-canvas {
+    max-height: 300px;
+  }
+}
+.scan-options .scan-reset {
+  align-self: flex-start;
+}

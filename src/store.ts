@@ -94,6 +94,11 @@ export type Action =
   /** A crop for each page named; null takes it away. */
   | { type: "crop"; crops: Record<string, Crop | null> }
   | { type: "setDoc"; patch: Partial<DocSettings> }
+  /**
+   * Pages that now show another file's page in their place (a cleaned scan, a page swapped in),
+   * keeping their place, turn, crop, annotations and bookmarks. Edits to pictures of the old page go.
+   */
+  | { type: "replacePages"; docs: SourceDoc[]; map: Record<string, { docId: string; index: number }> }
   | { type: "undo"; ifVersion?: number }
   | { type: "redo" }
   | { type: "select"; id: string; mode: "single" | "toggle" | "range" }
@@ -206,6 +211,14 @@ export function reducer(state: State, action: Action): State {
         changed = true;
       }
       return changed ? commit(state, pages) : state;
+    }
+    case "replacePages": {
+      const docs = { ...state.docs };
+      for (const d of action.docs) docs[d.id] = d;
+      if (!state.pages.some((p) => action.map[p.id])) return state;
+      const pages = state.pages.map((p) => (action.map[p.id] ? { ...p, docId: action.map[p.id].docId, index: action.map[p.id].index } : p));
+      const anns = state.anns.filter((a) => !(action.map[a.pageId] && (a.kind === "image" || a.kind === "link") && a.origin));
+      return commit({ ...state, docs }, pages, anns.length !== state.anns.length ? { anns } : {});
     }
     case "rotate": {
       const set = new Set(action.ids);
