@@ -309,7 +309,7 @@ kbd {
 .welcome {
   min-height: 100%;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr auto auto;
   padding: 24px clamp(16px, 4vw, 48px);
 }
 
@@ -4960,4 +4960,100 @@ select.fm-input:not([multiple]) {
     width: 72px;
     height: 72px;
   }
+}
+
+/* ---------- Work kept in the browser ---------- */
+
+.recent {
+  justify-self: center;
+  width: min(100%, 760px);
+  margin: -16px 0 32px;
+  animation: sheet-in var(--motion-300) var(--ease-out) both;
+}
+.recent-title {
+  margin: 0 0 8px;
+  font-size: var(--t-15);
+  font-weight: 700;
+  color: var(--ink);
+}
+.recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.recent-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-150) var(--ease-out);
+}
+.recent-open:hover:not(:disabled) {
+  background: var(--cyan-wash);
+}
+.recent-open:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+.recent-icon {
+  grid-row: span 2;
+  color: var(--cyan-ink);
+}
+.recent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-15);
+  font-weight: 600;
+  color: var(--ink);
+}
+.recent-meta {
+  font-size: var(--t-13);
+  color: var(--graphite);
+}
+.recent-remove {
+  flex: none;
+}
+.recent-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 8px;
+  font-size: var(--t-13);
+  color: var(--graphite);
+}
+.recent-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--t-13);
+  color: var(--ink-2);
+}
+.recent-item .recent-ask {
+  flex: none;
+  padding-right: 4px;
+}
+.recent-ask-actions {
+  display: flex;
+  gap: 8px;
 }

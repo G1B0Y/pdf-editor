@@ -39,6 +39,9 @@ import { SummaryDialog } from "./review/SummaryDialog";
 import { BatchDialog } from "./batch/BatchDialog";
 import { Accessibility, Files } from "lucide-react";
 import { AccessDialog } from "./access/AccessDialog";
+import { useAutosave } from "./session/useAutosave";
+import { loadSession } from "./session/db";
+import { Recent } from "./session/Recent";
 import { inspectAccess, type AccessFacts } from "./access/check";
 import type { Access } from "./pages/types";
 import { buildSummary, type SummaryMode } from "./review/summary";
@@ -211,6 +214,8 @@ export default function App() {
   const [presenting, setPresenting] = useState<number | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const [saving, setSaving] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<ToastData | null>(null);
@@ -385,12 +390,47 @@ export default function App() {
   );
 
   const notify = useCallback((t: Omit<ToastData, "id">) => setToast({ ...t, id: ++toastSeq.current }), []);
+  const work = useAutosave(state, docName, notify);
   useEffect(() => {
     setToast((t) => (t?.version !== undefined && t.version !== state.version ? null : t));
   }, [state.version]);
   const clearToast = useCallback(() => setToast(null), []);
 
   /* ---------- Opening files ---------- */
+
+  /** Opens a file's bytes, asking for its password if it has one; null if the user gave up. */
+  const loadBytes = useCallback(
+    async (bytes: Uint8Array, name: string, id = uid("d")): Promise<SourceDoc | null> => {
+      let password: string | undefined;
+      let loaded: Awaited<ReturnType<typeof openPdf>> | null = null;
+      while (!loaded) {
+        try {
+          loaded = await openPdf(bytes, password);
+        } catch (err) {
+          if (!(err instanceof PdfOpenError && err.kind === "password")) throw err;
+          const status = busyRef.current;
+          setBusy(null);
+          const answer = await askPassword(name, password !== undefined);
+          if (answer == null) return null;
+          password = answer;
+          setBusy(status);
+        }
+      }
+      const { proxy, sizes } = loaded;
+      // pdf-lib reads the same bytes in the background; it writes the file at download time.
+      // Encrypted files are decrypted for it, with the password given if there was one.
+      const lib = new Promise<PDFDocument>((resolve, reject) => setTimeout(() => loadWritable(bytes, password).then(resolve, reject), 50));
+      lib.catch(() => {
+        notify({
+          tone: "error",
+          message: `«${name}» se puede ver y ordenar, pero su estructura interna no permite descargarlo modificado. Prueba a imprimirlo como PDF desde el navegador y abrir esa copia.`,
+        });
+      });
+      const [outline, info] = await Promise.all([readOutline(proxy), readInfo(proxy)]);
+      return { id, name, bytes, password, proxy, sizes, lib, outline, info };
+    },
+    [askPassword, notify],
+  );
 
   const openFiles = useCallback(
     /** `at`: where in the document the pages go; at the end if not given. */
@@ -430,35 +470,8 @@ export default function App() {
         }
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
-          let password: string | undefined;
-          let loaded: Awaited<ReturnType<typeof openPdf>> | null = null;
-          while (!loaded) {
-            try {
-              loaded = await openPdf(bytes, password);
-            } catch (err) {
-              if (!(err instanceof PdfOpenError && err.kind === "password")) throw err;
-              setBusy(null);
-              const answer = await askPassword(file.name, password !== undefined);
-              if (answer == null) break;
-              password = answer;
-              setBusy(`Abriendo ${file.name}…`);
-            }
-          }
-          if (!loaded) continue;
-          const { proxy, sizes } = loaded;
-          // pdf-lib reads the same bytes in the background; it writes the file at download time.
-          // Encrypted files are decrypted for it, with the password given if there was one.
-          const lib = new Promise<PDFDocument>((resolve, reject) =>
-            setTimeout(() => loadWritable(bytes, password).then(resolve, reject), 50),
-          );
-          lib.catch(() => {
-            notify({
-              tone: "error",
-              message: `«${file.name}» se puede ver y ordenar, pero su estructura interna no permite descargarlo modificado. Prueba a imprimirlo como PDF desde el navegador y abrir esa copia.`,
-            });
-          });
-          const [outline, info] = await Promise.all([readOutline(proxy), readInfo(proxy)]);
-          opened.push({ id: uid("d"), name: file.name, bytes, password, proxy, sizes, lib, outline, info });
+          const doc = await loadBytes(bytes, file.name);
+          if (doc) opened.push(doc);
         } catch (err) {
           const kind = err instanceof PdfOpenError ? err.kind : "unknown";
           notify({
@@ -491,7 +504,7 @@ export default function App() {
         });
       }
     },
-    [notify, pages.length, askPassword],
+    [notify, pages.length, loadBytes],
   );
 
   /** Where the next file picked goes, when it was asked for from the Documento menu. */
@@ -1463,12 +1476,57 @@ export default function App() {
   const targetIds = useCallback(() => (selected.length ? selected : current ? [current] : []), [selected, current]);
 
   const closeDoc = useCallback(() => {
+    // What was waiting to be kept is kept, so the work can be taken up again from the list.
+    void work.flush();
     Object.values(docs).forEach((d) => d.proxy.loadingTask.destroy());
     dispatch({ type: "close" });
     setConfirmClose(false);
     setCurrent(null);
     setView("read");
-  }, [docs]);
+  }, [docs, work]);
+
+  /** Takes up work kept in the browser: its files, and the editing where it stood. */
+  const resume = useCallback(
+    async (id: string) => {
+      setBusy("Abriendo tu trabajo…");
+      const opened: SourceDoc[] = [];
+      try {
+        const got = await loadSession(id);
+        if (!got) {
+          notify({ tone: "error", message: "Ese trabajo ya no está guardado en este navegador." });
+          work.refresh();
+          return;
+        }
+        for (const d of got.rec.docs) {
+          const doc = await loadBytes(got.files.get(d.id)!, d.name, d.id);
+          if (!doc) {
+            opened.forEach((o) => o.proxy.loadingTask.destroy());
+            return;
+          }
+          opened.push(d.blank ? { ...doc, blank: true } : doc);
+        }
+        const st = got.rec.state;
+        dispatch({
+          type: "restore",
+          docs: opened,
+          snapshot: { pages: st.pages, anns: st.anns, fields: st.fields, ocr: st.ocr, doc: st.doc },
+          past: st.past,
+          future: st.future,
+          saved: st.saved,
+        });
+        work.adopt(id, opened.map((d) => d.id));
+        setDealKey((k) => k + 1);
+        setZoom("fit");
+      } catch (err) {
+        console.warn(err);
+        opened.forEach((o) => o.proxy.loadingTask.destroy());
+        notify({ tone: "error", message: "No se pudo abrir ese trabajo. Puedes quitarlo de la lista y abrir el PDF de nuevo." });
+      } finally {
+        setBusy(null);
+      }
+    },
+    [loadBytes, notify, work],
+  );
 
   /* ---------- Zoom ---------- */
 
@@ -2450,10 +2508,14 @@ export default function App() {
     };
   }, [openFiles]);
 
-  // Warn before leaving with changes that were never downloaded.
+  // Warn before leaving with changes that were never downloaded, unless they are kept in the browser.
+  const workRef = useRef(work);
+  workRef.current = work;
   useEffect(() => {
     if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    const h = (e: BeforeUnloadEvent) => {
+      if (!workRef.current.keep || workRef.current.pending()) e.preventDefault();
+    };
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
@@ -2543,7 +2605,24 @@ export default function App() {
   if (!hasDoc) {
     return (
       <>
-        <Welcome dragging={dragging} busy={busy} onPick={pickFiles} onBatch={() => setDialog("batch")} onInstall={pwa.canInstall ? pwa.install : undefined} />
+        <Welcome
+          dragging={dragging}
+          busy={busy}
+          onPick={pickFiles}
+          onBatch={() => setDialog("batch")}
+          onInstall={pwa.canInstall ? pwa.install : undefined}
+          recent={
+            <Recent
+              list={work.recent}
+              keep={work.keep}
+              busy={!!busy}
+              onOpen={(id) => void resume(id)}
+              onRemove={(id) => void work.remove(id)}
+              onClear={() => void work.clear()}
+              onKeep={(on) => void work.setKeep(on)}
+            />
+          }
+        />
         {input}
         {overlays}
       </>
@@ -2819,6 +2898,7 @@ export default function App() {
         open={confirmClose}
         name={docName}
         pages={pages.length}
+        kept={work.keep}
         onCancel={() => setConfirmClose(false)}
         onConfirm={closeDoc}
       />

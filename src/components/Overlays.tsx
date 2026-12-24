@@ -277,12 +277,15 @@ export function CloseDialog({
   open,
   name,
   pages,
+  kept,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   name: string;
   pages: number;
+  /** The work is kept in the browser: closing loses nothing. */
+  kept?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -302,10 +305,17 @@ export function CloseDialog({
         </>
       }
     >
-      <p>
-        Tu documento de {pagesLabel(pages)} tiene cambios que aún no descargaste y se pierden al cerrar. El
-        archivo original no se modifica.
-      </p>
+      {kept ? (
+        <p>
+          Tu documento de {pagesLabel(pages)} tiene cambios que aún no descargaste. Quedan guardados en este navegador: puedes seguir
+          desde la portada, en «Seguir donde lo dejaste». El archivo original no se modifica.
+        </p>
+      ) : (
+        <p>
+          Tu documento de {pagesLabel(pages)} tiene cambios que aún no descargaste y se pierden al cerrar. El archivo original no se
+          modifica.
+        </p>
+      )}
     </Dialog>
   );
 }

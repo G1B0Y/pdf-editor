@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { FileUp, Files, MonitorDown } from "lucide-react";
 import { Kbd } from "./IconButton";
 import { modKey } from "../lib/presence";
@@ -10,9 +11,11 @@ type Props = {
   onBatch: () => void;
   /** Offered when the browser can install Pliego as an app. */
   onInstall?: () => void;
+  /** The work kept in the browser, to take it up again. */
+  recent?: ReactNode;
 };
 
-export function Welcome({ dragging, busy, onPick, onBatch, onInstall }: Props) {
+export function Welcome({ dragging, busy, onPick, onBatch, onInstall, recent }: Props) {
   return (
     <main className="welcome" data-dragging={dragging} data-busy={!!busy}>
       <header className="welcome-bar">
@@ -50,6 +53,8 @@ export function Welcome({ dragging, busy, onPick, onBatch, onInstall }: Props) {
           </p>
         </div>
       </section>
+
+      {recent}
 
       <footer className="welcome-foot">
         <p>Puedes soltar varios PDF o fotos a la vez: se unen en el orden en que los elijas.</p>

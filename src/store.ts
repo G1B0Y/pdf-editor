@@ -118,7 +118,9 @@ export type Action =
   /** The designed fields, and values that move with them (a renamed field keeps its answer), as one step. */
   | { type: "setForm"; form: FormDesign; values?: Fields }
   | { type: "setOcr"; entries: Ocr }
-  | { type: "close" };
+  | { type: "close" }
+  /** Work kept in the browser, taken up again: its files and where the editing stood, history included. */
+  | { type: "restore"; docs: SourceDoc[]; snapshot: Snapshot; past: Snapshot[]; future: Snapshot[]; saved: Snapshot };
 
 const HISTORY_LIMIT = 100;
 let seq = 0;
@@ -383,5 +385,15 @@ export function reducer(state: State, action: Action): State {
       return { ...state, saved: snap(state) };
     case "close":
       return initialState;
+    case "restore":
+      return {
+        ...initialState,
+        docs: Object.fromEntries(action.docs.map((d) => [d.id, d])),
+        ...action.snapshot,
+        past: action.past,
+        future: action.future,
+        saved: action.saved,
+        version: 1,
+      };
   }
 }
